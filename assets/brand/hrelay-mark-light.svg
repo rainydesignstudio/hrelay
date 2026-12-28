@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" preserveAspectRatio="xMidYMid meet" role="img">
+  <title>hrelay mark (light)</title>
+  <desc>Adopted hrelay refined lowercase h mark with outbound chevron and reply arrow.</desc>
+<rect id="origin" x="16" y="15" width="20" height="98" rx="5" fill="#141B23"/>
+<path id="send" fill="#0B7F76" d="M50 36H58L68 46 58 56H50Q46 56 46 52V40Q46 36 50 36Z"/>
+<path id="destination" fill="#0B7F76" d="M70 36H77C98 36 112 50 112 71V108Q112 113 107 113H97Q92 113 92 108V72Q92 56 76 56H70L80 46Z"/>
+<path id="reply" fill="#B86B05" d="M45 84 64 65V76H79Q83 76 83 80V88Q83 92 79 92H64V103Z"/>
+</svg>

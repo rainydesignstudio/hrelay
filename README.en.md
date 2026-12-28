@@ -1,6 +1,11 @@
 # hrelay 0.2.3.0
 
-[中文](README.md) · [Setup and maintenance](harness-relay/README.en.md) · [MIT](LICENSE)
+[中文](README.md) · [Setup and maintenance](harness-relay/README.en.md) · [MIT](LICENSE) · [Artwork terms](assets/brand/NOTICE.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/hrelay-readme-banner-dark.svg">
+  <img src="assets/brand/hrelay-readme-banner-light.svg" alt="A message reaches the selected session and the reply links back to the original." width="100%">
+</picture>
 
 Exchange messages and link replies between agents under one trusted macOS account. Start with existing Codex and Antigravity sessions. Use native messaging within one host. No governance or browser tool is required.
 

@@ -1,6 +1,11 @@
 # hrelay 0.2.3.0
 
-[English](README.en.md) · [安装与维护](harness-relay/README.md) · [MIT](LICENSE)
+[English](README.en.md) · [安装与维护](harness-relay/README.md) · [MIT](LICENSE) · [图稿许可](assets/brand/NOTICE.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/hrelay-readme-banner-dark.svg">
+  <img src="assets/brand/hrelay-readme-banner-light.svg" alt="消息发往指定会话，回信关联原消息" width="100%">
+</picture>
 
 hrelay 帮助同一受信 macOS 账号下的 Agent 跨宿主发送消息、关联回信。首选 Codex 与 Antigravity 两个已有会话。同宿主走原生通路。使用 hrelay 无需另装治理或浏览器工具。
 
