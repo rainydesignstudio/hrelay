@@ -1,0 +1,4 @@
+interface:
+  display_name: "Harness Relay"
+  short_description: "Message sessions across different hosts only"
+  default_prompt: "Use $harness-relay only between approved linked sessions on different hosts. Archived targets may still wake and consume quota. Never auto-enable a Link. For a same-host target, use native messaging or report it unavailable."
