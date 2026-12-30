@@ -44,7 +44,7 @@ def manifest():
     print(installer.from_directory(SRC)[0], len(lines), "files checked")
 
 
-def package(commit, out):
+def package(commit, out, system):
     check(re.fullmatch(r"[0-9a-f]{40}", commit), "supply a full fixed commit")
     check(git("rev-parse", "--show-toplevel").decode().strip() == str(ROOT), "wrong repository")
     check(git("rev-parse", "--verify", commit + "^{commit}").decode().strip() == commit,
@@ -55,7 +55,7 @@ def package(commit, out):
               and git("show", commit + ":" + path) == (ROOT / path).read_bytes(),
               "source mismatch: " + path)
     check(out.is_absolute() and out.is_dir() and not out.is_symlink(), "choose an existing output directory")
-    name = "harness-relay-macos-" + installer.VERSION
+    name = "harness-relay-" + system + "-" + installer.VERSION
     paths = [out / (name + ext) for ext in (".tar.gz", ".sha256", ".json")]
     check(not any(os.path.lexists(p) for p in paths), "output already exists")
     records = git("ls-tree", "-r", "-z", commit + ":harness-relay").split(b"\0")[:-1]
@@ -73,7 +73,7 @@ def package(commit, out):
             check(not re.search(rb"/Users/[^/\s]+/|-----BEGIN [A-Z ]*PRIVATE KEY-----",data[k]),
                   "inspect private path or key: " + k)
         digest = installer.sha(f.read_bytes())
-        audit = dict(commit=commit, version=version,
+        audit = dict(commit=commit, version=version, system=system,
                      tree=git("rev-parse", commit+":harness-relay").decode().strip(),
                      sha256=digest, files=len(data), bytes=f.stat().st_size)
         os.link(f,paths[0])
@@ -91,12 +91,13 @@ if __name__ == "__main__":
     build = sub.add_parser("build")
     build.add_argument("commit")
     build.add_argument("out",type=Path)
+    build.add_argument("--system", choices=("macos","windows","linux-arm64"), default="macos")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         if args.cmd == "manifest":
             manifest()
         else:
-            package(args.commit,args.out)
+            package(args.commit,args.out,args.system)
     except (installer.Problem, OSError, subprocess.CalledProcessError) as e:
         sys.exit(str(e))

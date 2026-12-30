@@ -25,6 +25,7 @@ import hrelay
 import handoff
 
 MIN={'task':'research','round':1}
+BLOCKED=dict(result='blocked',blocker='write_unverified',next=dict(actor='owner',action='verify'))
 CODE={'task':'review','round':2,'object':'change-25','business_workspace':'consumer',
       'package':'tasks/feature-25#review'}
 RESULT={'base_revision':'before','result_revision':'after','evidence':'build/82#checks',
@@ -59,6 +60,68 @@ class Handoff(unittest.TestCase):
 
     def receipt(self,mid):
         return self.cl.call(A,'receipt',id=mid)
+
+    def test_only_a_report_can_describe_a_block(self):
+        m=self.send(CODE)
+        silent=self.client().call(A,'receipt',id=m)
+        self.assertEqual((silent['association'],silent['receipts']),('unconfirmed',[]))
+        self.assertNotIn('blocker',silent['handoff'])
+        for missing in ('blocker','next'):
+            ref=self.send(CODE)
+            rid=self.reply(ref,{k:v for k,v in BLOCKED.items() if k!=missing})['id']
+            self.assertEqual(self.receipt(ref)['association'],'needs_review')
+            for key in (ref,rid):
+                self.assertIn('incomplete_blocker',self.receipt(key)['needs_review'])
+        r=self.reply(m,BLOCKED)
+        restored=self.client().call(A,'receipt',id=m)
+        self.assertEqual(restored['association'],'linked')
+        self.assertEqual(restored['receipts'][0]['handoff'],dict(CODE,kind='reply',**BLOCKED))
+        self.assertTrue(self.reply(m,BLOCKED,id=r['id'])['duplicate'])
+        self.assertEqual(self.receipt(m)['replies'],[r['id']])
+
+    def test_renewal_does_not_reopen_old_reply_rights(self):
+        first=self.send(CODE)
+        rid=new_id()
+        with closing(sqlite3.connect(self.cl.db)) as db:
+            links.transition(db,'revoke',[A,C])
+        self.reply(first,BLOCKED,id=rid,fail=True)
+        permit(self.home,(A,C))
+        self.reply(first,BLOCKED,id=rid,fail=True)
+        self.assertFalse((self.home/rid).exists())
+        self.assertEqual(self.receipt(first)['receipts'],[])
+        second=self.send(dict(CODE,round=3))
+        self.reply(second,BLOCKED)
+        self.assertEqual(self.receipt(first)['association'],'unconfirmed')
+        self.assertEqual(self.receipt(second)['receipts'][0]['handoff']['round'],3)
+
+    def test_report_with_uncertain_parent_or_ambiguous_fields(self):
+        self.cli(A,'register','test')
+        m,r=new_id(),new_id()
+        meta=dict(CODE,kind='reply',**BLOCKED)
+        with closing(sqlite3.connect(self.cl.db)) as db, db:
+            now=int(time.time())
+            db.executemany('INSERT INTO messages VALUES (?,?,?,?,?,?)',
+                           [(m,A,C,None,'pending',now),(r,C,A,m,'queued',now)])
+            handoff.save(db,m,CODE)
+            handoff.save(db,r,meta)
+        uncertain=self.cli(A,'receipt',m)
+        self.assertIn('transport_unconfirmed',uncertain['needs_review'])
+        self.assertEqual(uncertain['association'],'needs_review')
+        with closing(sqlite3.connect(self.cl.db)) as db, db:
+            db.execute("UPDATE messages SET state='accepted' WHERE mid=?",(m,))
+        args=('receipt',m,'--reply-id',r)
+        self.assertEqual(self.cli(A,*args)['reply_check']['result'],'matched')
+        with closing(sqlite3.connect(self.cl.db)) as db:
+            incomplete={k:v for k,v in meta.items() if k!='next'}
+            for changed,visible in ((dict(meta,round=9),[]),(CODE,[]),(incomplete,[r])):
+                with db:
+                    db.execute('UPDATE handoffs SET meta=? WHERE mid=?',(json.dumps(changed),r))
+                self.assertEqual(self.cli(A,*args)['reply_check']['result'],'needs_review')
+                self.assertEqual(self.cli(A,'receipt',m)['replies'],visible)
+            with db:
+                raw='{"result":"ready",'+json.dumps(meta)[1:]
+                db.execute('UPDATE handoffs SET meta=? WHERE mid=?',(raw,r))
+            self.assertEqual(self.cli(A,'receipt',m,fail=True)['code'],'STORE_INVALID')
 
     def test_readonly_minimal_and_offline(self):
         m=self.send(text='Private business question')
@@ -327,7 +390,7 @@ class Handoff(unittest.TestCase):
             links.install(db)
             token=links.transition(db,'enable',(A,C))['confirm']
             links.transition(db,'enable',(A,C),token)
-            status={'link':1,'instance':'fixture','senders':['codex'],'agentapi':True}
+            status={'link':1,'version':hrelay.VERSION,'instance':'fixture','senders':['codex'],'agentapi':True}
             with patch.object(hrelay,'rpc',return_value=status) as rpc:
                 with self.assertRaisesRegex(RelayError,'lacks handoff'):
                     hrelay.send(db,A.split(':'),C.split(':'),'',handoff_data=MIN)

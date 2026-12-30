@@ -96,6 +96,26 @@ class Scope(unittest.TestCase):
         self.g["limits"]["reply"] = 1
         self.assertEqual(simulate(self.d)["actions"][1]["scope"], "match")
 
+    def test_report_only_then_new_grant_uses_business_history(self):
+        # The simulation has a fresh decision. User-provided JSON alone never does.
+        self.r["actions"].append(dict(id="r1", action="reply"))
+        self.g["limits"] = {"reply": 1}
+        got = simulate(self.d)
+        self.assertEqual([a["next"] for a in got["actions"]], ["review_scope", "check_host"])
+        self.assertEqual(scope.compare(self.d)["actions"][1]["next"], "verify_evidence")
+        self.d["checkpoint"] = "after_approval"
+        self.assertEqual(simulate(self.d, fresh=False)["handling"], "hold")
+        self.assertEqual(simulate(self.d, now=NOW + 30)["actions"][1]["next"], "stop")
+        self.g["revoked"] = True
+        self.assertEqual(simulate(self.d)["actions"][1]["next"], "stop")
+        self.d["checkpoint"] = "reconnect"
+        self.d["grant"] = dict(self.g, ref="decision-2", revoked=False, limits={"edit": 2})
+        for state in ("unknown", "pending", "done"):
+            self.d["history"] = [dict(id="op1", action="edit", state=state)]
+            result = simulate(self.d)
+            self.assertEqual([a["next"] for a in result["actions"]], ["reconcile", "review_scope"])
+        self.assertEqual(simulate(self.d)["handling"], "reconcile_first")
+
     def test_batch_capacity_and_exhaustion(self):
         self.r["actions"].append(dict(id="op2", action="edit"))
         self.assertTrue(all("count" in r["outside"] for r in simulate(self.d)["actions"]))

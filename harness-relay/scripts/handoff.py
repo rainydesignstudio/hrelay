@@ -74,7 +74,7 @@ def fetch(db,mid):
 
 def stored_meta(raw):
     try:
-        meta=json.loads(raw)
+        meta=parse(raw)
         validate(meta,REPLY if 'kind' in meta else SEND)
         if not {'task','round'} <= meta.keys():
             raise ValueError
@@ -135,12 +135,24 @@ def check_link(db,mid,src,dst,parent,scope,since=0):
     require(row==(src,dst,parent,scope),'unavailable or mismatched handoff')
 
 
+def review_issues(meta,state):
+    """Flag incomplete reports on read. Never turn a delivery into a business decision."""
+    issues=[]
+    if state not in ('queued','accepted','delivered'):
+        issues.append('transport_unconfirmed')
+    if meta.get('evidence_state'):
+        issues.append(meta['evidence_state'])
+    if meta.get('kind') and meta.get('result')=='blocked' and not {'blocker','next'}<=meta.keys():
+        issues.append('incomplete_blocker')
+    return issues
+
+
 def describe(db,rec,scope,meta,since=0):
     root=rec['id']
     check_link(db,root,rec['sender'],rec['target'],rec['reply_to'],scope,since)
     rec['handoff']=meta
     rec['replies']=[]
-    issues=[]
+    issues=review_issues(meta,rec['state'])
     if rec['reply_to']:
         try:
             check_link(db,rec['reply_to'],rec['target'],rec['sender'],None,scope,since)
@@ -151,7 +163,6 @@ def describe(db,rec,scope,meta,since=0):
         if meta.get('amends'):
             try:check_link(db,meta['amends'],rec['sender'],rec['target'],rec['reply_to'],scope,since)
             except RelayError:issues.append('reference_unavailable')
-        if meta.get('evidence_state'):issues.append(meta['evidence_state'])
         if issues:rec['needs_review']=issues
         return rec
     rows=db.execute('''SELECT m.mid,m.state,m.ts,h.meta FROM messages m
@@ -159,10 +170,10 @@ def describe(db,rec,scope,meta,since=0):
           WHERE m.parent=? AND m.src=? AND m.dst=? AND s.scope IS ? AND m.ts>=? ORDER BY m.ts,m.rowid''',
           (root,rec['target'],rec['sender'],scope,since)).fetchall()
     parsed=[(mid,state,ts,stored_meta(raw) if raw is not None else {}) for mid,state,ts,raw in rows]
-    refs={mid for mid,_,_,item in parsed if all(item.get(k)==meta.get(k) for k in BINDING)}
+    refs={mid for mid,_,_,item in parsed if 'kind' in item and
+          all(item.get(k)==meta.get(k) for k in BINDING)}
     entries=[]
     corrections=set()
-    if meta.get('evidence_state'):issues.append(meta['evidence_state'])
     for mid,state,ts,item in parsed:
         ref=item.get('amends')
         if mid not in refs:
@@ -173,10 +184,9 @@ def describe(db,rec,scope,meta,since=0):
         if item.get('kind')=='correction':
             if ref in corrections:issues.append('competing_corrections')
             corrections.add(ref)
-        if item.get('evidence_state'):issues.append(item['evidence_state'])
-        if state not in ('queued','accepted','delivered'):
-            issues.append('transport_unconfirmed')
-        else:
+        flags=review_issues(item,state)
+        issues.extend(flags)
+        if mid in refs and 'transport_unconfirmed' not in flags:
             rec['replies'].append(mid)
         entries.append(dict(id=mid,reply_to=root,state=state,timestamp=ts,handoff=item))
     rec['receipts']=entries

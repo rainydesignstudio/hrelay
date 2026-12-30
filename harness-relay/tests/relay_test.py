@@ -97,7 +97,7 @@ class RelayTest(unittest.TestCase):
             for pair in ((AG,CX),(CX,DS),(DS,AG)):
                 links.transition(db,'enable',pair,links.transition(db,'enable',pair)['confirm'])
             with patch.object(hrelay,'cx_path',return_value='sim'),patch.object(hrelay,'run_cli',return_value=b'') as run,patch.object(hrelay,'rpc') as rpc:
-                rpc.side_effect=lambda **kw: {'senders':['dsh','codex'],'agentapi':True,'link':1,'instance':'test'} if kw['op']=='status' else {'id':addr(AG)[1],'state':'accepted'}
+                rpc.side_effect=lambda **kw: {'senders':['dsh','codex'],'agentapi':True,'link':1,'instance':'test','version':hrelay.VERSION} if kw['op']=='status' else {'id':addr(AG)[1],'state':'accepted'}
                 for src in [CX,DS]:
                     r=hrelay.send(db,addr(src),addr(AG),'test')
                     self.assertEqual(r['state'],'accepted')
@@ -230,7 +230,7 @@ class PairTest(unittest.TestCase):
                 with db:
                     db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?)',(m,CX,AG,None,'pending',int(time.time())))
                     links.bind(db,m,CX,AG,None,alias,tick)
-                return dict(op='link-send',origin='codex',link=1,instance=ag_host.INSTANCE,
+                return dict(op='link-send',version=hrelay.VERSION,origin='codex',link=1,instance=ag_host.INSTANCE,
                             mid=m,src=addr(CX)[1],uid=addr(AG)[1],text='private')
             pending=reserve(1)
             self.cli('link','pause',AG,CX);self.enable()
@@ -240,7 +240,7 @@ class PairTest(unittest.TestCase):
             self.cli('unregister','writer',actor=AG)
             with self.assertRaises(relay_core.RelayError):ag_host.handle(drift)
             current=reserve(3)
-            for forged in [dict(instance='old'),dict(mid='4'*24),dict(op='send'),dict(link=0),dict(src=addr(OTHER)[1])]:
+            for forged in [dict(version='unknown'),dict(instance='old'),dict(mid='4'*24),dict(op='send'),dict(link=0),dict(src=addr(OTHER)[1])]:
                 with self.assertRaises(relay_core.RelayError):ag_host.handle(dict(current,**forged))
             sink.assert_not_called()
             self.assertEqual(ag_host.handle(current)['state'],'accepted')

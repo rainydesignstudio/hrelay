@@ -1,37 +1,30 @@
 """Run only as an Antigravity-managed Sidecar."""
-import os, sys, socket, signal, stat, fcntl, shutil, sqlite3, uuid
+import os, sys, socket, signal, stat, sqlite3, uuid
 from contextlib import closing
 from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from relay_core import STATE, SOCK, require, private, envelope, receive, wire, run_cli, RelayError
+from relay_core import VERSION
 import handoff
 import links
 
-# Only the application-provided agentapi on the managed sidecar PATH.
-def executable():
-    found=shutil.which('agentapi')
-    try:
-        if found and Path(found).samefile(Path.home()/'.gemini/antigravity/bin/agentapi'):
-            return found
-    except OSError:
-        pass
-    return None
+import local_platform as local
 
-
-AG = executable()
+AG = local.locate_ag(managed=True)
 INSTANCE = uuid.uuid4().hex
 
 
 def handle(req):
+    senders = ['codex','dsh'] if local.dsh_available() else ['codex']
     if req.get('op')=='status':
-        return dict(online=True,agentapi=bool(AG),senders=['codex','dsh'],
+        return dict(online=True,version=VERSION,agentapi=bool(AG),senders=senders,
                     handoff=1,link=links.PROTOCOL,instance=INSTANCE)
-    require(req.get('op')=='link-send' and type(req.get('link')) is int and req['link']==links.PROTOCOL
+    require(req.get('version')==VERSION and req.get('op')=='link-send' and type(req.get('link')) is int and req['link']==links.PROTOCOL
             and req.get('instance')==INSTANCE and AG,'incompatible or reloaded receiver')
     uid=req.get('uid')
     origin=req.get('origin')
-    require(origin in ('codex','dsh'), 'unsupported sender')
+    require(origin in senders, 'unsupported sender')
     meta=req.get('handoff')
     if meta is not None:
         handoff.validate(meta,handoff.REPLY if req.get('parent') else handoff.SEND)
@@ -40,11 +33,14 @@ def handle(req):
     with closing(links.existing(STATE)) as db:
         require(handoff.fetch(db,req['mid'])==meta,'wrong handoff')
         links.claim(db,req['mid'],origin+':'+req['src'],'ag:'+uid,req.get('parent'))
-    run_cli([AG,'send-message',uid,text])
+    run_cli(local.ag_argv(AG,'send-message',uid,text))
     return dict(state='accepted',id=uid)
 
 def main():
     private()
+    if local.WINDOWS:
+        return local.win_native.serve(STATE, handle)
+    import fcntl
     lock=open(STATE/'ag.lock','a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if os.path.lexists(SOCK):

@@ -136,7 +136,7 @@ class Client:
     def init(self):
         obj = self.rpc('initialize', protocolVersion='2025-11-25', capabilities={},
                        clientInfo={'name':A,'version':'0'})
-        assert obj['result']['serverInfo']['version'] == '0.2.3.0'
+        assert obj['result']['serverInfo']['version'] == '0.2.7.1'
         self.proc.stdin.write(encode(dict(jsonrpc='2.0', method='notifications/initialized')))
 
     def issue(self, sender, name, args, meta=None):

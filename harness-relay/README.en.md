@@ -1,12 +1,40 @@
-# Harness Relay 0.2.3.0
+# Harness Relay 0.2.7.1
 
 [中文](README.md) · [Agent instructions](SKILL.md)
 
-For one trusted macOS account. Use Python 3.10 or later. The CLI and stdio server use the standard library. DSH wake and its tests need a runtime with node:sqlite. Examples include an optional `rtk proxy` prefix. Remove it if unavailable. Keep the extracted distribution as the maintenance tool.
+Use one trusted local account. Use Python 3.10+ (3.13+ on Windows). The CLI and stdio server use the standard library. DSH wake and its tests need a runtime with node:sqlite. Examples include an optional `rtk proxy` prefix. Remove it if unavailable. Keep the extracted distribution as the maintenance tool.
 
-Verify the 0.2.3.0 tag and published digest at [hrelay](https://github.com/rainydesignstudio/hrelay). Original hrelay material is under [MIT](LICENSE). Obtain hosts and external components under their own terms.
+Verify the 0.2.7.1 tag and published digest at [hrelay](https://github.com/rainydesignstudio/hrelay). Original hrelay material is under [MIT](LICENSE). Obtain hosts and external components under their own terms.
 
 hrelay only delivers across different host types. Within one host, use native messaging even across workspaces. If unavailable, stop and report the gap. Do not relay through a third host. Across hosts, reuse the approved entry and routing store. Go to [daily messaging](#one-authorized-round-trip). In a new session check only relevant changes in identity, workspace, target and authority. Saved configuration does not guarantee a live receiver after restart.
+
+## Windows and Linux ARM64 candidates
+
+Use the POSIX example with the linux-arm64 archive for offline Linux core checks. On Windows x64, verify the approved archive digest with Get-FileHash. Extract to an empty local directory. Use Python 3.13+ and a private per-user root. Keep each unpacked distribution. From harness-relay, preview mutations and append `--apply` only when authorized.
+
+```powershell
+$R = Join-Path $env:LOCALAPPDATA 'hrelay-lab'
+python -IB setup.py verify
+python -IB setup.py install --root $R --host ag --host dsh
+# After approved installation
+python -IB setup.py doctor --root $R
+python -IB setup.py run --root $R -- cli --version
+python -IB setup.py run --root $R -- cli whoami
+```
+
+On Windows current is a pointer file. Substitute `python -IB setup.py run --root $R -- cli` for `$H`. Use the selected `versions/<target>/connect/` registration. Reload only this receiver after switching. Local pipes check the account SID. Ambiguous desktop binaries and unknown AG launchers fail closed. No general MCP identity claim. Use `python -IB tests/portable_test.py` with disposable profiles and a simulated transport. Never move installed slots between systems. Real host delivery needs separate verification.
+
+### Local AG and DSH on Windows
+
+Use a separate installation under one trusted Windows account. No intermediate package is required.
+
+- For a new installation, select AG and DSH together as above.
+- With AG active on this version, follow the maintenance precautions below first. From the original extracted directory, use the original Python to run `python -IB setup.py install --root $R --host dsh`. This keeps AG. Re-enable a disabled profile with its original settings first.
+- For a supported older AG installation, follow the maintenance precautions below. Run `python -IB setup.py upgrade --root $R` from the new distribution with the original interpreter and no `--host`. Check the entry point and hosts before adding DSH as above. A slot without DSH is then ineligible for rollback.
+
+Refresh registrations from the target slot after each switch. Use `setup.py run` from the active version. Register the receiver only in AG. `connect/dsh.json` describes capabilities. No wake plugin is needed.
+
+Check both native workspaces and compare each shell’s `whoami` with the exact original session. Confirm the pair, Link and actual send/reply permissions. Run `receive --from ag:UUID --timeout 180` inside DSH before AG uses `send dsh:session-UUID`. Retrieve the one-shot output, then use `reply` on the original ID only when authorized. Verify both native receipts with separate message IDs. If an acknowledgment is lost, check the original ID without retrying. Stop all waiters and receivers before maintenance. Windows DSH cannot use wake, cross-device delivery or Codex messaging.
 
 ## First setup and maintenance
 
@@ -15,8 +43,8 @@ Connect each required host and capability once per installation. Confirm that th
 Use a trusted source for the archive digest. In an empty directory, verify the external checksum and extract the verified archive.
 
 ```sh
-rtk proxy shasum -a 256 -c harness-relay-macos-0.2.3.0.sha256
-rtk proxy tar -xzf harness-relay-macos-0.2.3.0.tar.gz
+rtk proxy shasum -a 256 -c harness-relay-macos-0.2.7.1.sha256
+rtk proxy tar -xzf harness-relay-macos-0.2.7.1.tar.gz
 ```
 
 Enter the extracted harness-relay directory. Set ROOT to a dedicated absolute path outside the package, owned by your account with mode 0700. The default is shown below. For a trial, use a fresh short path. Use the same ROOT and interpreter throughout. Inspect every proposed change before applying it with the user's permission.
@@ -42,7 +70,7 @@ rtk proxy python3 -IB setup.py doctor --root "$ROOT"
 |---|---|---|
 | Codex | Confirm CLI queue support. Invoke H inside the actual approved thread. | Queuing needs a separate check in the recipient thread. |
 | Antigravity | The authorized host owner registers current/connect/sidecar.json under a free name in ~/.gemini/config/sidecars/NAME/sidecar.json. Start it in Automations. Check ag_receiver=ready with doctor. | Only the host-managed component has runtime access. Do not replace an existing registration. |
-| DSH Desktop | Use receive for one ordinary message. current/connect/dsh.json locates the optional plugin. | Idle wake requires a separate grant, a loaded ordinary session and an approved adapter. Previously scoped to Desktop 0.15.0 / Harness 0.2.3-alpha.3. |
+| DSH Desktop | Use receive for one ordinary message. On macOS current/connect/dsh.json locates the optional plugin. | Idle wake requires a separate grant, a loaded ordinary session and an approved adapter. Previously scoped to Desktop 0.15.0 / Harness 0.2.3-alpha.3. |
 | Skill | Point the approved host to current/skills/harness-relay. Review SKILL.md. | Leave existing skills and global search paths alone. |
 | MCP | Merge only command and args from current/connect/mcp.json into your approved client. | Plain stdio offers discovery and diagnostics. A trusted controller must verify every privileged request. |
 
@@ -131,6 +159,74 @@ Each side stops on learning of a task-wide pause. For a write pause, a paused pa
 
 Reconcile an uncertain save before retrying. Verify permission to resume and check rollback authority separately. Neither arrangement proves independent verification of a single shared grant.
 
+### Unattended handoff
+
+Only for work that must return while the operator is away, confirm the intended session can receive and report back to the original request. Identify the reviewer. Each side checks the current source, scope, count, expiry and withdrawals for the work and the reply separately. Reference the package, round and object in the handoff. State any missing return path before dispatch. Ordinary messages need no extra handshake.
+
+- With permission to report but no verified write grant, stop the write. If disclosure is allowed, reply once to the actual MID with the reserved RID. Use only approved, readable evidence references.
+- Without reply permission, send nothing. Reconcile uncertain saves first. Recheck after a prompt, reconnection or handover. Stop affected actions on revocation or takeover. For a new grant use a new round and check the existing business action ID before doing any work.
+- Create AG sessions in the native app. Only with explicit approval select Turbo for that new session before its first message. Verify the project, full ID, effective preset, model and reasoning level before dispatch. Leave Auto controls and global defaults intact. Stop on a mismatch or unknown preset. Turbo grants no business authority and cannot promise prompt-free execution. Never click through an unattended test.
+
+```sh
+rtk proxy "$H" reply "$MID" --id "$RID" --handoff '{"result":"blocked","blocker":"write_unverified","next":{"actor":"owner","action":"verify"}}'
+```
+
+At the agreed checkpoint use `receipt "$MID"`. Match direction, parent, task, round, object and any corrections. Report a stated block only with a confirmed association and a reply containing `result=blocked`, `blocker` and `next`. Check evidence independently as needed. Missing fields flag `incomplete_blocker`. Reconcile unavailable evidence, uncertain delivery or conflicts. A queue entry, timeout or silence leaves work unconfirmed. Plain messages carry no structured result. Never resend, inspect private host queues or infer completion.
+
+## Native delegation within one host (optional)
+
+Use authorized native messaging. Prefer direct delivery. If the two sessions cannot exchange messages directly, an approved observer can forward through that same host. Each participant checks its own scope. Do not route through another host, invoke hrelay transport or fabricate hrelay records. Only the meaning of the handoff fields is reused.
+
+1. **Choose the source.** Pin the source, target, scope, object, action and return path in the task package. Read only approved sessions and active tasks. Require native attribution, message boundaries and complete IDs. Only an explicit new assignment in the designated assistant output qualifies. Ignore ordinary chat, quotes, examples, attachments, forwarded notices and replies.
+2. **Match the assignment.** Require the complete task code, round, unique target, object, baseline, business action ID, limits and acceptance criteria. Resolve the full native session ID. Prefixes, recency and task codes alone are insufficient. Recheck replacement sessions and their authority.
+3. **Forward once.** Have a single writer reserve the source session and full source message ID in the existing project record before sending. Retain the target, task, round and native receipt locator. Without a target turn or matching readback, record `delivery_unknown` and reconcile the original. Never resend on uncertainty. Check completed and pending actions by project, object, baseline and stable business action ID before execution. A new message, round or executor does not clear prior work.
+4. **Choose status codes explicitly.** Use `package` to locate a fixed task package verified by the participants. Without opt-in keep natural language and human review. Opt-in requires agreement on `native-status-v1`. Hold missing, conflicting or incompatible versions for review without fallback. Status grants no right to run, reply or resume. Honor a known stop immediately.
+
+### Return only verified changes
+
+Accept a report only from the original executor for the original delivery in this round. Match the full identities, version, round and parent. Keep prose separate and match `result` exactly. Any valid first report below confirms receipt and stops reminders. Before receipt, check or remind only as authorized. No extra echo is required.
+
+| result | Handling | Allowed next results |
+|---|---|---|
+| `received` | Acknowledge intake only | `in_progress`, `blocked`, `ready_for_review` |
+| `in_progress` | Relay progress only | `blocked`, `ready_for_review` |
+| `blocked` | Require `blocker` and `next`. Stop affected work. Verify resolution and continuing authority within scope | `in_progress`, `ready_for_review` |
+| `ready_for_review` | Require `evidence` and `next`. Submit for review | — |
+
+Process an ID once. Relay the same result only on a substantiated change. For missing or conflicting codes, incompatible versions or illegal transitions, retain the original and review reason within scope. Preserve the last valid result and take no action. Reconcile late reports first. A `supplement` adds evidence only. A `correction` names the earlier report in `amends` and requires rechecking both adjacent transitions. A changed grant or scope starts a new round. Record return delivery and source processing separately. Human acceptance and publication are separate decisions.
+
+### Fictional two-round example
+
+The package limits the edit to row two and requires checking that other content is unchanged. This record is inert. In round one the worker may only report the missing write grant. After new user approval, a new message and round reference the same action. Verify prior work before editing once. The source checks the returned diff and leaves the result for human review.
+
+<!-- native-example -->
+```json
+{
+  "package":"case/p1", "version":"native-status-v1",
+  "source":"source-08", "target":"worker-080", "task":"DOC-5",
+  "object":"row-2", "action":"edit-42", "base_revision":"v1",
+  "rounds":[
+    {"round":1, "message":"m-1", "turn":"t-1", "reports":[
+      {"id":"r-1", "reply_to":"m-1", "result":"blocked", "blocker":"write_unverified", "next":{"actor":"owner","action":"verify"}}
+    ]},
+    {"round":2, "message":"m-10", "turn":"t-10", "reports":[
+      {"id":"r-2", "reply_to":"m-10", "result":"received"},
+      {"id":"r-3", "reply_to":"m-10", "result":"in_progress"},
+      {"id":"r-4", "reply_to":"m-10", "result":"ready_for_review", "evidence":"run/2#diff", "next":{"actor":"owner","action":"inspect"}}
+    ]}
+  ]
+}
+```
+
+### Observation, sleep and recovery
+
+Prefer reliable, approved native events when available. An optional observer can use `light`. An example uses a one-minute observation interval, a separate five-minute work check and a 30-minute quiet period. Choose local settings. This convention starts no timers.
+
+- Only genuine new source content or a continuation resets the clock. Exclude echoes, rereads and target updates. Sleep only after a successful unchanged observation at or beyond the deadline. On failure or uncertainty keep the issue open. Never restart a paused observer automatically.
+- The worker follows its own current authorization. Do not overlap active work. Retain recovery evidence and stop the worker's task timer on completion, an explicit stop or a real block. Observer sleep does not change the worker’s rights.
+- Return a result directly against the original through an authorized native route when possible. Otherwise keep the result, evidence and outstanding return at the worker. Flag gaps before dispatch when automatic delivery is essential. On explicit resume check authority, stops, exact IDs at both ends, delivered and uncertain returns, actions and revisions. Reconstruct these facts after restart, replacement or context loss. Reconcile before filling gaps. Never resend on elapsed time alone.
+- Only pass new information to authorized recipients. Check for direct delivery before forwarding after sleep. Record source processing after evidence review. Submission, receipt, processing, human acceptance and publication remain distinct.
+
 ## One authorized round trip
 
 These commands send real messages over an enabled Link. Use the approved entry H and full address TARGET. Keep private content and credentials out of messages and metadata.
@@ -194,13 +290,34 @@ Queries neither reserve IDs nor authorize delivery. Delivery still checks duplic
 
 Read-only queries never initialize, repair or prune the store. One 30-day cutoff applies to originals and linked records. Later writable connections remove expired messages and related metadata. Read only the supported rollback-journal format. Stop on WAL or damaged stores without changing the database mode.
 
-Ordinary DSH requires an authorized `receive --from codex:UUID --timeout 180` already waiting. Replies are separate operations. For optional idle wake, see the adapter and grant format in [README.md](README.md). Do not start or install the plugin on ordinary receive. Both CLI and MCP use local data, but scoped MCP exchanges require matching host bindings and cannot be continued by CLI.
+Outside Windows, ordinary DSH requires an authorized `receive --from codex:UUID --timeout 180` already waiting. Replies are separate operations. For optional idle wake, see the adapter and grant format in [README.md](README.md). Do not start or install the plugin on ordinary receive. Both CLI and MCP use local data, but scoped MCP exchanges require matching host bindings and cannot be continued by CLI.
+
+## Two-device pairing candidate
+
+Disabled by default. Use two separate managed profiles for one operator, Mac Codex and Windows x64 Antigravity, on an approved private IPv4 network. Local Links and aliases do not grant remote access. No public listener, port forwarding or changes to system trust are required. Verify actual seats and workspaces independently. The trust boundary includes processes running under each trusted local account.
+
+1. At each original workspace root run `H peer init --ip LOCAL_IPV4 --openssl ABSOLUTE_OPENSSL_PATH` with trusted OpenSSL 3. H is the isolated CLI, on Windows the run prefix through cli. Certificates expire after 30 days. Exchange only the UTF-8 public JSON from `H peer offer` over an approved private channel. Offers contain workspace paths and seat IDs. Never copy credentials or private keys.
+2. Use `H peer plan other.json --port PORT --expires UNIX_SECONDS` with a single approved port and an expiry within certificate validity. Share the same plan.json. Preview on both endpoints with `H peer enable plan.json`. Compare full fingerprints, instances, addresses, host types, seat IDs, paths, direction, port, expiry, generation and revision through a separate trusted channel. After explicit operator approval append `--confirm LOCAL_TOKEN` locally with each side's own value. A token never grants authority. Archived targets can wake and consume quota.
+3. On Mac run `H peer serve`. Use an authorized, separate Windows AG automation with the verified Python executable and arguments -IB, absolute setup.py path, run, --root, profile path, --, cli, peer, connect. Start from AG Automations. Windows initiates the connection. Mutual TLS 1.3, exact certificates and matching plans are required. A disconnect ends the session. Check current grants before restarting.
+4. At the original workspace root use `H peer send MID -` or `H peer reply RID MID -` with text on stdin. Keep unique 24-digit lowercase hexadecimal IDs. Read `H peer receipt MID` locally. After a lost acknowledgement the original sender can reconcile with `H peer check MID` on reconnect. Do not replay or change IDs. Verify actual intake separately. Preserve unknowns for review.
+5. Inspect `H peer status`. Either operator can issue `H peer pause` or `H peer revoke` offline. Local stop takes effect first. Without confirmation stop the other endpoint separately. Resume by pausing both sides and approving the next revision with unchanged parameters. After revocation, revoke both ends, regenerate keys and pair again. Do the same for identity, workspace or expiry changes. Previously dispatched work cannot be recalled.
+6. Revoke, reconcile and stop both workers before maintenance. Revocation removes local keys. The separate peer ledger retains deduplication and retirement metadata, never text. Do not restore older data over it. Rollback must not reactivate a pair. Local commands never fall back to a remote transport.
+
+Use a trusted OpenSSL 3 at HRELAY_TEST_OPENSSL and run `python3 -IB tests/pair_test.py` for loopback-only TLS tests with temporary keys. Real host delivery requires separate evidence.
 
 ## Maintenance and recovery
 
 Keep the full new distribution. Even after rollback, uninstall with a tool that recognizes every installed version. Legacy records retain their original inventories. The extra runtime.py.LICENSE covers only the new bootstrap for a legacy archive. Uninstall preserves edits with their notice. If a managed notice is changed or missing, protect edits and restore the notice from the trusted matching release first.
 
-From the trusted unpacked installer, preview each command in sequence. If approved, repeat the same command with --apply and verify before continuing.
+Stop sending. Writes can purge messages older than 30 days. Preserve a read-only record first and reconcile outstanding deliveries by ID, even if expired. For paired devices verify revocation and key removal on both sides. Stop waiters, this receiver and its MCP server. Preserve the latest `var/`, receipts and registrations. Upgrade with the same interpreter and hosts. Aliases, unexpired messages and Links carry over.
+
+For managed public macOS 0.2.3.0, check the release evidence for direct upgrade and recovery first. Keep your version if your setup was not covered. Use the new `upgrade` directly without intermediate packages. With 0.2.7.1 active, `rollback` accepts only the intact 0.2.7.0 slot directly named by its receipt, with matching hosts and interpreter. Check `previous_version`, `target` and hosts. You cannot roll back to 0.2.3.0.
+
+Rollback switches the program and retains new records, pauses and revocations. Keep the newer installer to maintain all slots. Stop and preserve the installation if components are busy, deliveries are unresolved or files or licenses conflict. Never clear the ledger, edit pointers or overwrite newer data with an old snapshot.
+
+Check actual receipt, reply and handback at the endpoints. Transport states alone do not show completion. Link upgrades and rollbacks reject unsettled rows, counting those older than 30 days separately. If unsure, stop sending and preserve the evidence. Never erase records to force a switch. Reload only an approved active receiver from its matching registration and check doctor. Verify the original registration and process separately on 0.2.3.0, whose receiver does not report its version.
+
+Choose only the required operations below. Preview each from the trusted unpacked installer. If approved, repeat with the same arguments and `--apply`, then verify.
 
 ```sh
 rtk proxy python3 -IB setup.py upgrade --root "$ROOT"
@@ -209,12 +326,15 @@ rtk proxy python3 -IB setup.py disable --root "$ROOT"
 rtk proxy python3 -IB setup.py uninstall --root "$ROOT"
 ```
 
-1. To test upgrade independently, choose a second empty LAB root. Import the approved 0.1.4.0 tarball using `install --host codex --archive "$OLD" --root "$LAB"` with the usual preview and apply. Only the pinned legacy manifest is accepted. The 0.2.3.0 launcher manages the unmodified legacy payload. Manual installations are left in place.
-2. Run the lifecycle above against LAB. Check --version, whoami and existing data after upgrading. A switch interrupted before activation can be resumed with the same plan. Check the active slot first after an uncertain outcome. Resolve user edits or conflicts before any switch. Rollback refuses targets without Link enforcement. Keep both slots and disable the profile if necessary. No old messages or aliases grant permission. Confirm each intended pair after upgrade.
-3. After disable, verify current is absent and the component is offline. Reinstall the identical version and host set to re-enable. Uninstall revokes outstanding pairs and removes only unchanged managed files. Verify your custom files and var data remain. Check your host registrations and processes separately.
+1. Only for optional development checks, import the verified 0.1.4.0 archive into an empty LAB root with `install --host codex --archive "$OLD" --root "$LAB"`. Only the pinned legacy manifest is accepted. The launcher and data are isolated. The legacy payload and manual installs remain unchanged.
+2. After upgrade, check `--version`, `whoami`, existing records and required capabilities. Inspect the active slot after interruption. Before activation, resume only the same plan. Keep both slots if rollback is refused. Disable if necessary. Confirm new pairs when migrating from versions without Link. Old messages confer no authority. Archiving leaves active pairs enabled.
+3. `disable` detaches the entry point. Check that `current` is absent and the receiver offline. Re-enable an intact profile with `install` using the same version and settings. `uninstall` revokes enabled and paused Links and removes only unchanged managed files. Check registrations, processes, edits and retained `var/` separately. Never clear data without permission.
+   With approval to revoke and reinstall, run `link revoke` before disabling or uninstalling. Cover each full address pair, including first previews and previews made after revocation. `link status` omits some of these pairs. Uninstall does not invalidate every preview. Stop if scope or revocation is uncertain. After uninstalling, reinstall this trusted version in the same root. Verify the program and latest ledger. Use fresh previews only for newly approved pairs. Never reuse old previews.
 4. Record operating environment, observed delivery, replies, manual steps and any unverified hosts. Synthetic tests cannot establish real delivery. Host identity, workspace authority and document access are independent. The transport does not grant permission.
 
 ## Development checks
+
+Use absolute paths for these optional, trusted developer fixtures. Set `HRELAY_TEST_014_ARCHIVE` to the 0.1.4.0 archive. Set `HRELAY_TEST_0261_DIR` and `HRELAY_TEST_0270_DIR` to the unpacked `harness-relay` directories for 0.2.6.1 (upgrade and refused rollback) and 0.2.7.0 (direct rollback) respectively. Missing fixtures skip the corresponding tests.
 
 `doctor` reports `checks.execution` and `status` reports `observation`, each with a source, target and Unix timestamp in seconds. Path writability describes the current process and location only. Turn permissions and per-command approvals remain unknown without reliable evidence. A Full access label, previous approval or successful query cannot authorize delivery. If the host blocks launch, the caller reports that event separately.
 

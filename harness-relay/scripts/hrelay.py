@@ -1,20 +1,20 @@
 #!/usr/bin/env -S python3 -I
 """hrelay: address existing local Codex, Antigravity and DSH sessions."""
-import argparse, json, sys, sqlite3, time, uuid, os, re, shutil, stat
+import argparse, json, subprocess, sys, sqlite3, time, uuid, os, re, shutil, stat
 from pathlib import Path
 from contextlib import closing, nullcontext
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from relay_core import (HOME,STATE,private,rpc,valid,MID,require,RelayError,envelope,run_cli,HOSTS,valid_for,save_outcome)
+from relay_core import (VERSION,HOME,STATE,private,rpc,valid,MID,require,RelayError,envelope,run_cli,HOSTS,valid_for,save_outcome)
 import dsh_inbox
 import dsh_wake
 import handoff
 import links
 
-CODEX=Path('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex')
+import local_platform as local
 
 def cx_path():
-    exe=str(CODEX) if CODEX.is_file() else shutil.which('codex')
+    exe=local.locate_codex()
     require(exe,'codex CLI not found')
     return exe
 
@@ -47,14 +47,11 @@ def reader(root=None):
     try:
         if root is None:
             root = STATE
-            st = root.lstat()
-            require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
-                    and not st.st_mode & 0o077, 'unsafe relay data directory; require private directory (0700)')
+            require(local.owned(root,stat.S_ISDIR), 'unsafe relay data directory; require private directory (0700)')
         else:
             root = dsh_wake.directory(root)
         path = root / 'routes.sqlite3'
-        st = path.lstat()
-        require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid(), 'bad state path')
+        require(local.owned(path,stat.S_ISREG,private=False), 'bad state path')
         # This store uses rollback journals. Even a mode=ro WAL reader may create -shm.
         with path.open('rb') as f:
             header = f.read(20)
@@ -83,9 +80,7 @@ def connect(root=None):
         root=dsh_wake.directory(root)
     p=root/'routes.sqlite3'
     if os.path.lexists(p):
-        st=p.lstat()
-        require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and
-                not st.st_mode & 0o077,'bad state path')
+        require(local.owned(p,stat.S_ISREG),'bad state path')
     db=sqlite3.connect(p,timeout=3)
     db.execute("PRAGMA trusted_schema=OFF")
     with db:
@@ -149,6 +144,9 @@ def alias_used(raw,dst):
 
 def send(db,src,dst,text,mid=None,parent=None,dry=False,authorize=None,transport=None,
          *,handoff_data=None,binding=None,alias=None):
+    if local.WINDOWS and 'dsh' in (src[0],dst[0]):
+        require(transport is None and local.dsh_available() and {src[0],dst[0]}=={'ag','dsh'},
+                'Windows DSH requires the local AG and DSH CLI profile')
     mid=mid or uuid.uuid4().hex[:24]
     sender=':'.join(src)
     target=':'.join(dst)
@@ -168,7 +166,7 @@ def send(db,src,dst,text,mid=None,parent=None,dry=False,authorize=None,transport
         return handoff.replay(db,mid,sender,target,parent,binding,meta)
     if not transport and dst[0]=='ag':
         status=rpc(op='status')
-        require(type(status.get('link')) is int and status['link']==links.PROTOCOL and status.get('instance') and
+        require(status.get('version')==VERSION and type(status.get('link')) is int and status['link']==links.PROTOCOL and status.get('instance') and
                 status.get('agentapi') and src[0] in status.get('senders',[]),
                 'restart a compatible AG Link receiver')
         if meta is not None:
@@ -201,18 +199,17 @@ def send(db,src,dst,text,mid=None,parent=None,dry=False,authorize=None,transport
             elif dst[0]=='ag':
                 extra={'handoff':meta} if meta is not None else {}
                 links.claim(db,mid,sender,target,parent,check_only=True)
-                ack=rpc(op='link-send',link=links.PROTOCOL,instance=status['instance'],uid=dst[1],src=src[1],origin=src[0],text=text,mid=mid,parent=parent,**extra)
+                ack=rpc(op='link-send',version=VERSION,link=links.PROTOCOL,instance=status['instance'],uid=dst[1],src=src[1],origin=src[0],text=text,mid=mid,parent=parent,**extra)
                 require(ack.get('id')==dst[1] and ack.get('state')=='accepted','unverified response')
                 state='accepted'
             else:
                 # Do not pass sidecar or agent runtime variables through to Codex.
-                env={k:v for k,v in os.environ.items() if k in
-                     ('HOME','PATH','LANG','TMPDIR','CODEX_HOME','USER','LOGNAME','LC_ALL','SHELL')}
+                env=local.child_environment()
                 exe=cx_path()
                 links.claim(db,mid,sender,target,parent)
                 run_cli([exe,'queue','--thread',dst[1],'--message',packet],env=env)
                 state='queued'
-        except (OSError,ValueError,RelayError,sqlite3.Error,KeyboardInterrupt) as exc:
+        except (EOFError,OSError,ValueError,RelayError,sqlite3.Error,KeyboardInterrupt) as exc:
             raise RelayError(f'id={mid}, delivery uncertain; do not auto-retry',
                              code='DELIVERY_UNCERTAIN', mid=mid) from exc
         finally:
@@ -322,9 +319,16 @@ def check_reply(db, original, rid, since, tables):
     return dict(id=rid, result='matched', state=state, next='use_existing_receipt')
 
 def main():
+    if sys.argv[1:2]==["peer"]:
+        import pairing
+        try:
+            return pairing.cli(sys.argv[2:],current)
+        except (EOFError, TimeoutError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            raise RelayError("peer operation incomplete; check local status and original ID") from exc
     ap=argparse.ArgumentParser(description='Local cross-harness relay. Messages are not user authorization.')
     ap.add_argument('--state-dir',help='isolated DSH wake profile, including its own Link and ledger')
     subs=ap.add_subparsers(dest='mode',required=True)
+    ap.epilog='Optional separate two-device profile: hrelay peer --help'
     check=subs.add_parser('check-scope', help='compare an untrusted JSON description on stdin; no delivery')
     check.add_argument('--json', action='store_true', help='emit a machine-readable comparison')
     link=subs.add_parser('link',help='Manage a local pair. Archived targets may wake and use quota.')
@@ -364,6 +368,13 @@ def main():
 
 
 def execute(a):
+    if local.WINDOWS:
+        require(not getattr(a,'state_dir',None) and not getattr(a,'wake_if_idle',False)
+                and not (a.mode in ('find','list') and a.workspace is not None),
+                'DSH wake unavailable on Windows')
+        if a.mode=='receive':
+            require(local.dsh_available() and a.peer.startswith('ag:'),
+                    'Windows receive requires the selected AG and DSH hosts and --from ag:...')
     if a.mode=='check-scope':
         # Stay ahead of all state, identity, host and transport lookups.
         import scope_check
@@ -413,8 +424,8 @@ def execute(a):
     if a.mode=='status':
         try:ag=rpc(op='status')
         except (RelayError,OSError,ValueError) as e:ag={'online':False,'reason':feedback(e)['error']}
-        return dict(ag=ag,dsh={'transport':'receive-once','in_session':valid_for('dsh',os.getenv('DSH_SESSION_ID'))},
-                    codex=str(CODEX) if CODEX.is_file() else shutil.which('codex'),
+        return dict(ag=ag,dsh={'transport':'receive-once' if local.dsh_available() else 'not-selected','in_session':valid_for('dsh',os.getenv('DSH_SESSION_ID'))},
+                    codex=local.locate_codex(),
                     observation=dict(source='local_status', observed_at=int(time.time()),
                                      target='relay_endpoints', command_approval='unknown', turn_permissions='unknown'))
     if a.mode=='whoami':return dict(address=':'.join(current()))
@@ -518,6 +529,9 @@ def feedback(exc):
 
 
 if __name__=='__main__':
+    if local.WINDOWS:
+        for stream in (sys.stdin,sys.stdout,sys.stderr):
+            stream.reconfigure(encoding='utf-8')
     try:
         result=main()
         if result is not None:print(json.dumps(result,ensure_ascii=False))

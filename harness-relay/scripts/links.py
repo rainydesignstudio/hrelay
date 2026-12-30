@@ -4,8 +4,10 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import local_platform as local
 import stat
 import uuid
+import time
 from relay_core import RelayError, require, valid_for
 
 PROTOCOL = 1
@@ -31,10 +33,9 @@ def existing(directory):
     directory = Path(directory)
     path = directory/'routes.sqlite3'
     for p, kind in ((directory,stat.S_ISDIR),(path,stat.S_ISREG)):
-        st = p.lstat()
-        require(kind(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077,
+        require(local.owned(p,kind),
                 'unsafe Link store')
-    db = sqlite3.connect(path.as_uri()+'?mode=rw', timeout=3)
+    db = sqlite3.connect(path.as_uri()+'?mode=rw', uri=True, timeout=3)
     db.execute('PRAGMA trusted_schema=OFF')
     return db
 
@@ -91,7 +92,8 @@ def transition(db, action, addresses, confirmation=None):
             state='enabled'
         else:
             if state=='revoked' and action=='pause':
-                return result
+                # Remain revoked, but invalidate even a pending re-enable preview.
+                action='revoke'
             if state=='off':
                 # A stop while a first confirmation is outstanding must invalidate it.
                 gen=uuid.uuid4().hex
@@ -132,7 +134,7 @@ def bind(db, mid, sender, target, parent, alias, expected, amends=None):
                (mid,*expected,alias))
 
 
-def claim(db, mid, sender, target, parent, *, check_only=False):
+def claim(db, mid, sender, target, parent, *, check_only=False, expected=None, deadline=None):
     """Serialize the last handoff with local changes. Never hold a write lock for host I/O."""
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -140,7 +142,8 @@ def claim(db, mid, sender, target, parent, *, check_only=False):
             FROM link_messages AS l JOIN messages AS m ON m.mid=l.mid
             WHERE m.mid=? AND m.src=? AND m.dst=? AND m.parent IS ? AND m.state='pending' ''',
             (mid,sender,target,parent)).fetchone()
-        if (not row or row[3] or
+        if (not row or row[3] or (expected is not None and row[:2]!=expected) or
+                (deadline is not None and time.monotonic() >= deadline) or
                 ticket(db,sender,target,parent,row[2])!=row[:2]):
             raise RelayError('stale or already dispatched Link attempt',code='LINK_CHANGED')
         if not check_only:

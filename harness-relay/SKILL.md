@@ -9,6 +9,12 @@ description: "Messaging only between different hosts (Codex, Antigravity, DSH De
 
 发送前确认有权向目标宿主、模型及处理链披露材料。受限内容在安装、发现或转交前先核可见范围，范围未明就暂停该部分。hrelay 不代行许可判断。
 
+## 同宿主委派 / Native handoff
+
+只在有需要时看[原生接续](README.md#同宿主的原生委派可选)。只认获准源的新正式助手委派。原号不明先核，实收停催，交卷待验。同宿主不调用 hrelay 传话。
+
+See [native handoffs](README.en.md#native-delegation-within-one-host-optional) only when needed. Verify the original assignment and reconcile before acting. Stay on the native channel.
+
 ## Link
 
 归档后仍可能收信、唤醒模型并消耗额度。默认不互通。先在原会话核双方完整地址与权限。仅按用户指令在同一安装用 `link enable "$LEFT" "$RIGHT"` 确认一对关系。非交互预览须由用户核准，再用同参数加 `--confirm "$CONFIRM"`。不得自动确认。旧账、别名和 Link 都不授予业务权限。
@@ -53,6 +59,9 @@ For scope questions, compare minimal metadata on stdin. Exit 3 means review the 
 - 核对交接有缺口时先查原投递的 receipt，必要时再查回信。追补或更正用 supplement 或 correction，amends 指向原回执。见[交接示例](README.md#按原投递接续工作)。
 - 不强制另发“收到”。相同回执 ID 不重复处理，异号同动作回业务区去重。过期、证据不可读、写入未明、基线不符时先查原操作及现场，勿自动重发。人接管即停。联络与交接不会赋予任何写权。
 
+- [离席交付](README.md#离席任务的回报)先核回报通路。分别核执行、最小回报与宿主审批。仅有回报权且允许披露时，沿原号回 blocked、blocker、next。无权不回。缺证或静默只记未确认，补权新轮先核已办。AG 原生新席按本人许可选 Turbo，核项目、完整 ID 与实际预设，不代点。
+- [Unattended work](README.en.md#unattended-handoff) requires a verified return path. Check work, reply and tool approval separately. Report blocked with blocker and next only when allowed. Silence leaves work unconfirmed. Reconcile before resuming. Verify any approved Turbo preset on the intended new AG session.
+
 ## 按需确认路由
 
 按缺口选用下列命令。身份不清用 whoami，组件能力不明用 status，目标不明再查地址。
@@ -84,6 +93,11 @@ rtk proxy "$H" --state-dir "$DIR" send "$TARGET" - --workspace "$WORKSPACE" --wa
 
 核准后去掉 --dry-run 仅发一次。accepted 是宿主已接受。用相同 --state-dir 查 receipt 或作获准 reply，另核原会话轮次和实际回声。无法核对就停，不盲重发，不走 UI 模拟用户，不用全局别名库代替隔离状态。结束只撤本次插件，复核配置还原及 socket 消失。
 
+## Windows DSH
+
+Windows 仅支持同一受信账号和安装实例中的 AG ↔ DSH 单次 CLI。选定两宿主后由 DSH 先等 `receive --from ag:UUID`，用匹配的 `python -IB setup.py run --root ROOT -- cli` 入口。禁用下文的 Codex 对端示例、唤醒和跨设备路径。未明只查原号。
+Windows DSH uses one-shot local AG messaging only. Check the Windows guide before use. Do not use the Codex example, wake or cross-device routing.
+
 ## 普通单次收件和发信
 
 普通 DSH 收件由目标会话在自己的 shell 中先明确等待一个发送方，例如
@@ -112,4 +126,12 @@ rtk proxy "$H" receive --from 'codex:@editor' --timeout 180
 - CLI receipt、aliases 和 MCP receipt 只读。其他命令可能写库。失败按 code、next 核当前限制。启动前被宿主拦截由调用方说明，不预测审批。See [reply checks](README.en.md#check-a-specific-reply).
 - AG 接收组件由 Automations 管理。DSH 发往 AG 时实投路径检查发送端支持。能力有疑问才查 status 中的 ag.senders。无权不重启、不改权限。回给 DSH 仍需目标端重新定向等待。
 
-仅供同一受信任本机账号使用。会话 ID 是路由声明，不是身份凭据。通信经本机 Unix socket 和宿主入口进行，hrelay 不对外监听网络。托管安装的 ROOT/var/ 存别名、Link 状态及 30 天投递元数据，查询过滤过期记录，后续可写连接清理，不存消息正文。宿主本身仍然会按其会话和隐私策略记录与处理内容。
+Windows x64 候选用匹配版本的 python -IB setup.py run --root ROOT -- cli 作为 H，接收器使用本机命名管道。Linux ARM64 仅验离线核心。缺宿主时停在对应动作。
+
+## 可选跨设备 / Optional paired devices
+
+仅在用户明确要求同一使用者的 Mac Codex 和 Windows AG 跨设备通信时，按 [双端配对](README.md#跨设备配对独立候选) 或 [pairing](README.en.md#two-device-pairing-candidate) 办理。默认关闭。核两端本人许可及实际预览、固定身份、双方证书、会话、工作区与期限。只用 peer 命令和原 ID，禁止本地回落、第三端转送及未决重发。单方可暂停或撤销，分开核本端停权、对端确认及在途。私钥不得离开本机。
+
+For approved Mac Codex and Windows AG only. Check the two local approvals and exact peer plans. Use peer receipt and peer check with the original ID. No fallback or replay. Track local stop, peer confirmation and in-flight work separately.
+
+普通通信限同一受信任本机账号。会话 ID 是路由声明，不是身份凭据。通信经本机 IPC 和宿主入口进行，默认不监听网络。托管安装的 ROOT/var/ 存别名、Link 状态及 30 天投递元数据，查询过滤过期记录，后续可写连接清理，不存消息正文。宿主本身仍然会按其会话和隐私策略记录与处理内容。

@@ -1,8 +1,9 @@
 """Local, same-account message relay. No prompt dispatch on receipt."""
+import local_platform as local
 import json, os, re, socket, sqlite3, stat, subprocess
 from pathlib import Path
 
-VERSION = "0.2.3.0"
+VERSION = "0.2.7.1"
 HOME = Path.home()
 STATE = HOME / '.local/share/harness-relay'
 SOCK = STATE / 'ag.sock'
@@ -35,9 +36,8 @@ def save_outcome(db,mid,state):
 def private(*,create=True):
     if create:
         os.umask(0o077)
-        STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    st = STATE.lstat()
-    require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not (st.st_mode & 0o077),
+        local.private_mkdir(STATE)
+    require(local.owned(STATE,stat.S_ISDIR),
             'unsafe relay data directory; require private directory (0700)')
 
 def valid(s):
@@ -103,8 +103,11 @@ class LocalBinding:
 def rpc(**data):
     try:
         private(create=data.get('op')!='status')
-        result=LocalBinding(SOCK).request(data)
-    except (FileNotFoundError,ConnectionRefusedError,TimeoutError) as e:
+        if local.WINDOWS:
+            result = local.win_native.request(STATE, data)
+        else:
+            result = LocalBinding(SOCK).request(data)
+    except (FileNotFoundError,ConnectionRefusedError,TimeoutError,EOFError) as e:
         raise RelayError('Antigravity sidecar unavailable; check Automations / Harness Relay',
                          code='RECEIVER_UNAVAILABLE') from e
     if 'error' in result:raise RelayError('Antigravity rejected the request')

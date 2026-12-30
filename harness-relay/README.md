@@ -1,10 +1,10 @@
-# Harness Relay · macOS 0.2.3.0
+# Harness Relay 0.2.7.1
 
 [English guide](README.en.md) · [Agent 使用说明](SKILL.md)
 
-本地 Agent 在原会话中用一条命令找人、发消息、回执。适用于同一受信任的 macOS 用户账号。简称 hrelay。
+hrelay 让同一受信本机账号下的 Agent 在原会话中跨宿主传话和回执。macOS 为基线，Windows x64 与 Linux ARM64 的适用范围见下文。
 
-从 [hrelay](https://github.com/rainydesignstudio/hrelay) 核对 0.2.3.0 标签与发布摘要。自有内容按 [MIT](LICENSE) 许可，宿主和外部组件按各自许可另取。
+从 [hrelay](https://github.com/rainydesignstudio/hrelay) 核对 0.2.7.1 标签与发布摘要。自有内容按 [MIT](LICENSE) 许可，宿主和外部组件按各自许可另取。
 
 hrelay 仅支持不同宿主类型之间的收发。同一宿主内即使会话或工作区不同，也只用原生通路。原生不可用时停下这笔并报告，不经第三端绕送。跨宿主复用已接入的入口和路由，直接看[日常收发](#两个既有会话的往返)。换会话只核有关身份、工作区、目标和权限变化。已有配置不保证重启后接收端在线。
 
@@ -19,15 +19,43 @@ hrelay 仅支持不同宿主类型之间的收发。同一宿主内即使会话�
 - Codex 由自带 CLI 的 queue 送到目标线程。Antigravity 由应用托管的 scripts/ag_host.py 和 agentapi 投递。DSH Desktop 默认保留 scripts/dsh_inbox.py 单次收件。主动唤醒仅供已授权的 Codex 会话与已装载下方适配器的 DSH Desktop 使用。
 - SKILL.md 为三端共用操作说明。hrelay 本身是 CLI 和会话适配代码，文稿台的 MCP 独立运行。不会自动授予写入或发送权限，不仲裁浏览器及文稿锁，也不替 Agent 执行消息中的任务。
 
+## Windows 与 Linux ARM64（候选）
+
+macOS 继续使用下方命令。Linux ARM64 先验离线核心，安装方式同 POSIX 示例，使用 linux-arm64 包。Windows x64 用本机 Python 3.13+、当前用户持有的独立本地目录。解包前用 Get-FileHash 比对已核准的发布摘要。下例在解包后的 harness-relay 目录运行，保留全目录及版本。每步变更先预演，核准后给同一命令追加 `--apply`。
+
+```powershell
+$R = Join-Path $env:LOCALAPPDATA 'hrelay-lab'
+python -IB setup.py verify
+python -IB setup.py install --root $R --host ag --host dsh
+# 以下在获准安装后运行
+python -IB setup.py doctor --root $R
+python -IB setup.py run --root $R -- cli --version
+python -IB setup.py run --root $R -- cli whoami
+```
+
+Windows 的 current 是激活记录。用 `python -IB setup.py run --root $R -- cli` 替换下文的 `$H`。按安装结果 target 在 `versions/<target>/connect/` 取登记片段。只登记已核准的 AG 接收组件，切换后核实重载和同版入口。使用本机命名管道、账户 SID 与私有 ACL。桌面 CLI 多候选、启动脚本与已知格式不符时先停。MCP 不承诺跨平台宿主身份。`python -IB tests/portable_test.py` 仅用临时目录和模拟收件端，不代表真实投递。Windows、Linux 的首版不导入 macOS 的安装目录。
+
+### Windows 本机 AG 与 DSH 单次往返
+
+使用同一受信 Windows 账号下的独立安装，无需中间包。
+
+- 新装按上例同时选 AG 和 DSH。
+- 本版 AG 已启用时，先按下文维护要求停发、对账、停组件。用原解释器在原解包目录运行 `python -IB setup.py install --root $R --host dsh`，保留 AG。停用中的安装先按原配置恢复。
+- 受支持的旧版 AG 安装先按下文维护要求，在新版解包目录用原解释器运行 `python -IB setup.py upgrade --root $R`，不传 `--host`。核入口和宿主后再按同版步骤增选。缺 DSH 的旧槽此后不能直接回退。
+
+每次切换都按目标槽更新登记，用激活版本的 `setup.py run`。仅在 AG 登记接收组件。`connect/dsh.json` 只描述能力，无需安装唤醒插件。
+
+在两席自己的工具终端用上面的 CLI 核对 `whoami` 及实际工作区。原生复制的 DSH ID 应与工具身份一致。核准双方完整地址、双向 Link 和本次收发范围。DSH 先执行 `receive --from ag:UUID --timeout 180`，AG 再以 `send dsh:session-UUID` 发送，DSH 取回工具输出后获准才用 `reply` 回原号。用不同的预留号，核原生实收与关联。没有等待时不投递，超时、停撤或切换后须重新核权。丢确认只查原号。维护前停等待和组件。仅支持这对本机 CLI，Windows 不支持 DSH 唤醒、跨设备或 Codex 与 DSH 通信。
+
 ## 首次接入与维护
 
 每个安装实例按所需宿主和能力接线一次，确认能找到对应说明和入口。已有可用安装就复用，不另装、不切版。升级只复验受影响能力。下例仅供首次安装。
 
-本包支持同一受信 macOS 账号，使用 Python 3.10+ 标准库。先核对可信交付渠道提供的 SHA-256，使用空目录解包，不在旧安装上覆盖。下面以 0.2.3.0 为例。若没有 rtk，去掉命令开头的 `rtk proxy` 即可。示例需要用户先确定安装位置和宿主。
+以下示例使用同一受信 macOS 账号，使用 Python 3.10+ 标准库。先核对可信交付渠道提供的 SHA-256，使用空目录解包，不在旧安装上覆盖。下面以 0.2.7.1 为例。若没有 rtk，去掉命令开头的 `rtk proxy` 即可。示例需要用户先确定安装位置和宿主。
 
 ```sh
-rtk proxy shasum -a 256 -c harness-relay-macos-0.2.3.0.sha256
-rtk proxy tar -xzf harness-relay-macos-0.2.3.0.tar.gz
+rtk proxy shasum -a 256 -c harness-relay-macos-0.2.7.1.sha256
+rtk proxy tar -xzf harness-relay-macos-0.2.7.1.tar.gz
 ```
 
 进入解包后的 harness-relay 目录。ROOT 可改为本次批准的独立短目录。
@@ -56,7 +84,7 @@ rtk proxy python3 -IB setup.py doctor --root "$ROOT"
 |---|---|---|
 | Codex | 核 CLI 支持 queue。用当前会话的 H 发信和查账，回信进原线程 | 模拟与受控实机记录。queue 入队后仍核原线程实收 |
 | Antigravity | 主机管理员将 `current/connect/sidecar.json` 以独立目录名注册到 `~/.gemini/config/sidecars/<名称>/sidecar.json`，从 Automations 启动，核 doctor 的 ag_receiver=ready | 仅应用托管才有运行权限。老组件、占用与未启动分别诊断 |
-| DSH Desktop | 先用 `receive` 单次接收。选装后 `current/connect/dsh.json` 指向另需准入的插件，默认不激活 | 单次收件与定向唤醒分别验，原型仅供文末列出的宿主条件 |
+| DSH Desktop | 先用 `receive` 单次接收。仅在 macOS 选装后 `current/connect/dsh.json` 指向另需准入的插件，默认不激活 | 单次收件与定向唤醒分别验，原型仅供文末列出的宿主条件 |
 | 共享 Skill | 让已批准的宿主指向 `current/skills/harness-relay`，用 SKILL.md 复核工作流 | 不覆盖同名 Skill，不改全局搜索路径 |
 | MCP stdio | 将 `current/connect/mcp.json` 的 command 和 args 单独合入已获准的客户端配置 | 仅启动可列工具。涉及身份的调用要由受信适配器逐次核实，CLI 成功不代替 MCP 验收 |
 
@@ -164,13 +192,32 @@ rtk proxy "$H" receipt "$MID" --reply-id "$RID"
 
 查询不会建库、补表或删除记录。按查询开始时的 30 天截止点过滤消息和关联记录。只支持本工具正常使用的回滚日志库，遇到 WAL 或异常结构先停查，勿通过原库改模式解决。
 
+## 跨设备配对（独立候选）
+
+默认关闭。仅同一使用者的 Mac Codex 和 Windows x64 Antigravity 两个既有会话。接入受信设备的独立安装，限定两台主机的私有 IPv4 地址和一个临时端口。本机 Link、别名、凭据和旧消息不迁入。不要改全局信任库、开放公网或转发端口。会话归属和工作区由两端使用者核对，安装身份只覆盖本机受信账号，拥有同账号文件读写权的进程不彼此隔离。
+
+1. 两端各自从实际会话的项目根运行 `H peer init --ip LOCAL_IPV4 --openssl ABSOLUTE_OPENSSL_PATH`。此节 H 代表已核准的本机隔离入口，Windows 用上方 run 命令至 cli。使用可信 OpenSSL 3 生成仅供本实例使用的 30 天证书。只交换 `H peer offer` 输出的公开 JSON，保留 UTF-8 编码。该材料含工作区路径和会话 ID，只能通过已批准的私密渠道交给对端，禁止转交私钥、宿主登录材料或全库。
+2. 一端执行 `H peer plan other.json --port PORT --expires UNIX_SECONDS`，使用双方批准的未过期截止时点及端口，期限不超出证书有效期。将生成的同一份 plan.json 交双方执行 `H peer enable plan.json`。在独立可信界面比对完整指纹、实例、地址、双方宿主与会话、工作区、端口、方向、期限、代次和修订。本人明确批准后各自追加 `--confirm LOCAL_TOKEN`。两端确认值不同，必须各取自己的预览。确认值不能代替授权。归档仍可能唤醒并消耗额度。
+3. 获准后 Mac 运行 `H peer serve`。Windows 端把本批专用 AG 托管组件的 command 设为实际 Python，args 依次为 -IB、匹配版本 setup.py 绝对路径、run、--root、本批根目录、--、cli、peer、connect。从 AG Automations 启动，禁止借用其他实例的运行环境。Windows 一侧主动连接，双方核 TLS 1.3 对端证书与同一配对摘要。断线时该连接结束，不保留离线正文队列。按原权限核对后再启动连接。
+4. 原会话在项目根定向执行 `H peer send MID -` 或 `H peer reply RID MID -`，从标准输入读取正文。每个新动作预先保留独立的 24 位小写十六进制 ID。只在本端查 `H peer receipt MID`。回执丢失时，重连后仅从原发送端执行 `H peer check MID`。不重投，不换号。accepted、queued 均须补原生实收。unknown、记录缺失或范围变化时保全原件，人工核清。
+5. `H peer status` 显示本端状态与对端停权确认。单端即可运行 `H peer pause` 或 `H peer revoke`。先落本端停权，在线时尝试同步。未确认时去对端核实并单独停权。暂停保留代次，恢复须两端均暂停后按同参数生成下一修订并重新确认。撤销后两端均须撤销、换证、重新配对。已交宿主的动作不能召回。变更工作区、身份或有效期也要重新配对。
+6. 先撤销、核清在途、停止专用组件再维护。私钥留在本端，撤销时清理。独立 peer 账保留去重与停撤证据，不存正文，不用旧副本覆盖。程序回退不恢复旧许可。普通本机命令不会自动转给远端。
+
+在隔离环境用 `HRELAY_TEST_OPENSSL` 指向可信 OpenSSL 3，运行 `python3 -IB tests/pair_test.py`，只用回环地址和临时证书。回环、源码与安装复验均不证明两台实际宿主已经完成往返。
+
 ## 升级、回退和停用
 
 保留最新的完整解包目录。回退后也用支持所有已安装版本的安装器卸载。旧记录按原清单处理，新增的 runtime.py.LICENSE 只覆盖旧包使用的新启动代码。卸载保留改件及对应许可，受管许可损坏或缺失时先保护改动，再从可信同版原件恢复许可。
 
-升级前收尾在途并停掉本安装旧组件。别名和旧账保留，均不自动启用 Link。初次采用本版后请明确确认要保留的通信关系。旧消息可按原范围查账，不能作为新关系的回信依据。
+停发，按原号核清在途。写库命令可能清理超过 30 天的消息，先只读保全原账，超期未决也须查清。跨设备先核两端撤销和私钥清理。停本安装的等待、接收端和 MCP，保全最新 `var/`、回执和登记。升级沿用原解释器和宿主，保留别名、保留期内消息和 Link。旧版无 Link 时另核许可，新关系不能沿旧代回信。归档不会停信。
 
-所有维护命令都从可信的解包目录运行。下列步骤分别预演。仅当该步获准时用相同参数加 `--apply`，核验完成再走下一步。
+公开 macOS 0.2.3.0 的受管安装先查发行页的直升与恢复实证。未覆盖本机条件就保留原版。直升用新版 `upgrade`，无需中间包。`rollback` 仅接受当前 0.2.7.1 回执直接指向的完整 0.2.7.0，须宿主和解释器相同。核对 `previous_version`、`target` 和宿主。直升后不能退回 0.2.3.0。
+
+回退只切换程序，保留新增记录、暂停和撤销。回退后保留新版安装器维护全部槽。组件占用、投递未明、文件或许可冲突时保全现场，不清库、不改指针，不用旧快照覆盖新账。
+
+accepted、queued 和 delivered 仅说明传输阶段。切换前从原席核收件、回信和交还。安装器拒绝有未决记录的 Link 升级或回退，超出 30 天的未决项单列计数。核不清就停发保全，不得删账解锁。仅对获准启用的目标按对应登记重载接收端并核实际程序和 doctor。0.2.3.0 接收器不报版号，另核原注册和进程。
+
+在可信解包目录中按需选择下列操作，逐项预演。仅在该步获准后用相同参数加 `--apply` 并核验。
 
 ```sh
 rtk proxy python3 -IB setup.py upgrade --root "$ROOT"
@@ -179,9 +226,10 @@ rtk proxy python3 -IB setup.py disable --root "$ROOT"
 rtk proxy python3 -IB setup.py uninstall --root "$ROOT"
 ```
 
-1. 隔离复验旧版时，在另一个干净根用 `install --host codex --archive "$OLD" --root "$LAB"` 导入核实过的 0.1.4.0 产品包。仅接收固定旧清单。新安装器提供启动入口和独立数据目录，旧包中的产品文件保持原样。现有手装目录不自动迁移。
-2. 在 LAB 上按顺序执行上述步骤。升级后核 `--version`、whoami、旧记录和新命令。版本切换前断开可沿同一目标重跑，若提示归属或指纹冲突，保留现场和用户文件。切换后先核当前入口再决定是否回退。不允许 rollback 激活不认识 Link 的旧版本。拒绝后保留当前槽与旧槽，需要停用时按下步处理。回退不回滚业务数据。
-3. disable 后 current 消失，确认接收器不在线。用相同版本和宿主重新 install 可恢复入口。uninstall 撤销本安装的 Link，仅移除可确认归属且未改动的安装文件，保留改动、用户文件及 var/。卸载后核对宿主登记、残余进程和保留文件。未授权不得清除数据。
+1. 仅研发旧包验证可在另一空根用 `install --host codex --archive "$OLD" --root "$LAB"` 导入核实过的 0.1.4.0 包。仅接收固定旧清单。启动入口和数据目录独立，旧产品文件保持原样。现有手装目录不自动迁移。
+2. 升级后核 `--version`、`whoami`、旧记录和所需能力。切换中断先核当前入口。激活前仅按同一目标续办。回退拒绝时保留两槽，必要时停用。
+3. `disable` 只停入口。确认 `current` 消失、接收器离线，原配置完整时用同版 `install` 恢复。`uninstall` 会撤销启用及暂停的 Link，仅移除未改的受管文件。另核宿主登记、进程、改件和保留的 `var/`。未授权不得清除数据。
+   获准停权重装时，在停用或卸载前按双方完整地址逐对执行 `link revoke`，包括只有预览或已撤销后又预览的关系。`link status` 列不全这些关系，卸载也不会废止全部旧预览。范围或停撤结果不明就停。卸载后用可信本版在原根重装，核程序与最新账本。仅对重新获准的关系取新预览并确认，禁用旧预览。
 4. 验收用干净根按指南独立完成一组真实收发。记录命令结果、版本、实际宿主、人为协助和未测范围。不能把只运行自检或模拟样例登记为实收。
 
 ## 只读核对授权范围
@@ -236,20 +284,23 @@ JSON
 
 `doctor` 的 `checks.execution` 与 `status` 的 `observation` 给出来源、检查对象和 Unix 秒时点。目录可写仅是当前进程对所列路径的观察。宿主当轮权限与逐笔审批缺少可靠依据时均为 unknown。Full access 标签、既往放行或查询成功都不能证明这次可以实发。启动前被拦截时，调用方按宿主实际提示说明影响，不据此声称命令已运行。
 
-以下命令仅使用隔离环境。Node.js 用于 DSH 测试，Python MCP SDK 另作独立互通检查。要覆盖旧版恢复，提供可信 0.1.4.0 包的绝对路径作为 HRELAY_TEST_014_ARCHIVE。没有时该用例明确跳过。
+只用隔离环境。DSH 测试用 Node.js，Python MCP SDK 互通另验。可信夹具均为研发可选项，以绝对路径指定。`HRELAY_TEST_014_ARCHIVE` 指向 0.1.4.0 包，`HRELAY_TEST_0261_DIR` 和 `HRELAY_TEST_0270_DIR` 分别指向完整的 0.2.6.1 与 0.2.7.0 解包目录 `harness-relay`，前者验升级和拒退，后者验直属回退。缺少时相应用例跳过。
 
 ```sh
 rtk proxy python3 -IB tests/relay_test.py
 rtk proxy python3 -IB tests/mcp_test.py
 rtk proxy python3 -IB tests/host_test.py
 rtk proxy python3 -IB tests/handoff_test.py
+rtk proxy python3 -IB tests/native_test.py
 rtk proxy python3 -IB tests/scope_test.py
 rtk proxy python3 -IB tests/setup_test.py
+rtk proxy python3 -IB tests/portable_test.py
+rtk proxy python3 -IB tests/pair_test.py
 rtk proxy node --test tests/dsh_wake_test.mjs
 rtk proxy node --test tests/session_test.mjs
 ```
 
-## 身份与本机 MCP（0.2.3.0）
+## 身份与本机 MCP（0.2.7.1）
 
 托管安装运行 `"$ROOT/current/bin/hrelay-mcp"`。下文源码接线仅供开发，独立部署以本安装入口为准。Python 3.10+，只依赖标准库。宿主配置使用解释器和脚本的绝对路径，传输取 [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05 的初始化协商，首个版本已用独立 SDK 验证。不监听网络。退出时关闭输入，核对在途调用。
 
@@ -340,9 +391,77 @@ finally:
 - AG 的 ag-scope.json 提供批准的 folder、titles 和 expires（秒），id-角色名 仅指向本组已核会话。匹配的临时钩子经 input-ag 递交身份、调用 ID 与一次性步骤码。DSH 由 input-dsh 递交。控制器须核对角色、宿主成员关系和未用步骤，重名、旧绑定、超时都停在原目标。
 - 完成后停用本次组件，撤掉临时注册和钩子，核对配置、接收进程和临时套接字。保留已核会话供复测，销毁本次授权与测试正文。
 
+## 同宿主的原生委派（可选）
+
+控制席和执行席在同一宿主时，用宿主获准的原生接口。能直接沟通就直达。若双方无法直接互通，可以让获准的巡检席用原生能力转交。三席都要能核实各自的范围。不要调用 hrelay 跨宿主收发、借第三端绕送或伪造 hrelay 账目。以下约定只复用交接字段的含义。
+
+1. **先定入口。** 任务包固定来源、目标、许可、对象、动作和回传条件。只读获准的会话和活动任务。宿主须能区分作者、正文位置和完整消息 ID。只认指定来源新发布的正式助手委派。普通对话、引用、示例、附件、转交通知和回执一律不触发。
+2. **核对任务。** 正式委派写清完整任务码、轮次、唯一目标、业务对象、基线、动作号、范围及验收要求。按完整原生会话 ID 确认唯一目标。名前缀、最近活动和任务码都不能单独定位。更换会话须另核身份和授权。
+3. **一次转交。** 在项目现有记录中先占用来源会话与完整源消息号，保留目标、任务、轮次和原生回执定位。并发由同一记录的唯一写者串行。缺目标轮次或回读无法核实时记 `delivery_unknown`，按原件查，不重发。实际执行还要按项目、对象、基线和稳定业务动作号核已办与在途。换号、换轮或换执行人不清除已办记录。
+4. **状态码按需选。** 由 `package` 指向各方已核的固定任务包。未选择状态码时沿用自然语言、人工核实。选择后须一致约定 `native-status-v1`。版本缺失、矛盾或不兼容只留待核，不能退回猜测。代码只描述事实，不授予执行、回报或继续权限。已知叫停立即生效。
+
+### 只回报有效变化
+
+仅接收原执行席对本轮原投递的回执。完整核对身份、版本、轮次和父号，结果码与解释文字分开。启用后 `result` 逐字匹配，首报可用任一行并确认收件，立即停止催收。收件前也只在获准时核查或催收。无需另发回声。
+
+| result | 接到后 | 可转至 |
+|---|---|---|
+| `received` | 只确认收到 | `in_progress`、`blocked`、`ready_for_review` |
+| `in_progress` | 仅同步进展 | `blocked`、`ready_for_review` |
+| `blocked` | 需 `blocker` 和 `next`，停止受阻动作。原范围内另核解阻和权限 | `in_progress`、`ready_for_review` |
+| `ready_for_review` | 需 `evidence` 和 `next`，交卷待验 | — |
+
+同号只核一次。同状态只有可核变化才同步一次。缺码、冲突、版本或转换不合约定时，按原读权保留原件及待核原因，不覆盖有效状态、不触发操作。迟到先核顺序。补证 `supplement` 不改状态，更正 `correction` 以 `amends` 指回原回执，复核前后关系。权限或范围变更另起一轮。记录回传结果和源端是否已处理。用户验收和发布另记。
+
+### 两轮虚构例
+
+项目包要求只改第二行，核对其余内容未变。以下是项目记录的摘录，示例本身不派发。第一轮只有回报权，执行席直接报告缺写权。用户另批后，第二轮用新的原生消息和轮次，核查同一动作未办再修改一次。交卷后源端查差异，保留待人验。
+
+<!-- native-example -->
+```json
+{
+  "package":"case/p1", "version":"native-status-v1",
+  "source":"source-08", "target":"worker-080", "task":"DOC-5",
+  "object":"row-2", "action":"edit-42", "base_revision":"v1",
+  "rounds":[
+    {"round":1, "message":"m-1", "turn":"t-1", "reports":[
+      {"id":"r-1", "reply_to":"m-1", "result":"blocked", "blocker":"write_unverified", "next":{"actor":"owner","action":"verify"}}
+    ]},
+    {"round":2, "message":"m-10", "turn":"t-10", "reports":[
+      {"id":"r-2", "reply_to":"m-10", "result":"received"},
+      {"id":"r-3", "reply_to":"m-10", "result":"in_progress"},
+      {"id":"r-4", "reply_to":"m-10", "result":"ready_for_review", "evidence":"run/2#diff", "next":{"actor":"owner","action":"inspect"}}
+    ]}
+  ]
+}
+```
+
+### 巡检、休眠与恢复
+
+优先用宿主已获准且可靠的事件通知。没有时，独立巡检可选 `light`。示例用 1 分钟查活跃任务、5 分钟由执行席自查、30 分钟无变化时让巡检席休眠。各项目自定，使用约定不会启动心跳。
+
+- 仅原始来源真实新增或续写重置计时。回声、重复读取和目标进展不续时。静默到期须成功查到无变化才休眠。读取失败或状态未明时保留待核，不判完成。停止或暂停后不自行恢复。
+- 执行席只按自己仍有效的授权继续，同一任务在途不并发，完成、被叫停或确实受阻就保留恢复依据，停本任务的执行心跳。中转休眠不增减业务权。
+- 交卷时已有获准直达路径就沿原生原件直回。没有则由执行席保存结果、证据和未回传记录。要求自动送达却无可靠回路时，派前说明。收到明确恢复指令后核对权限、最新停撤、双方完整编号、已送与待核结果、已办动作和版本。重启、换代或压缩上下文也先恢复这些事实。只补缺失项，未明先查，禁止凭时间重发。
+- 只向有权接收的一方同步新增事实。若执行席直回，巡检席恢复后先确认源端实收，避免重复转交。源端核对证据后另记已处理。交卷、接收、处理、人验和发布各自独立。
+
 ## 按原投递接续工作
 
 只有需要交接时才加 handoff。CLI 用 `--handoff` 传 JSON，MCP 在 send 或 reply 的参数内传同名对象。普通消息维持旧格式。handoff 消息可省略 text，交付方不必另发“收到”。先复核真实宿主、工作区、既有会话和当次授权。接入失败时停止该笔，不更换会话或自动新建。
+
+### 离席任务的回报
+
+只对要求离席交付的任务用这一步。发起人先确认原席可接收、可按原号回报，以及由谁核收。收件人按能独立核实的当前决定分别核对执行、回报的对象、动作、期限、次数和撤销。把任务包定位、轮次和对象写进 handoff。若无法核实回报通路，派前说明缺口，不能承诺离席交付。普通传话无需增加握手。
+
+- 能核实回报权，缺写权时停止写入。允许披露原因时，仅沿原投递回一次。下例中 MID 取实际来件，RID 取本轮预留回信号。引用仅指向接收方可读的获准材料。
+- 无回报权，连阻塞通知也不发。已有保存但结果不明，先核业务记录。等待审批、重连或换人后重核，撤权或人接管立即停相关操作。补权另起轮次，沿原业务动作号核已办结果。
+- AG 使用原生建席。仅按本人批准在新席首次发言前选 Turbo，派前读回实际项目、完整 ID、预设、模型与推理档。保留 Auto 对照和全局默认。预设不符或无法确认则停派。Turbo 不授予业务权，也不保证工具免审批。不得代点来证明无人值守。
+
+```sh
+rtk proxy "$H" reply "$MID" --id "$RID" --handoff '{"result":"blocked","blocker":"write_unverified","next":{"actor":"owner","action":"verify"}}'
+```
+
+发起方按约定时点查 `receipt "$MID"`。核反向身份、父号、任务、轮次、对象及有效更正。关联明确且该回执中 `result=blocked`、`blocker` 和 `next` 齐备，才可报告对端声明的阻塞。需要时独立核证。缺字段标为 `incomplete_blocker`，缺证、传输未明或相互矛盾先核原件。仅入队、超时或沉默都只说明业务状态未确认。普通消息没有结构化状态。禁止重投、绕读宿主队列或用回信推定工作已完成。
 
 ### 用法
 
@@ -442,6 +561,8 @@ DSH 端经授权后用相同 CLI 的绝对路径和相同 DIR 执行 `--state-di
 只移除本次插入项，核对原有配置与独立目录内 wake.sock 已消失。一次性占位 once-ID 在提交前以独占方式创建，结果不明时也不会重用。events.jsonl 只记本次操作的时间和事件类型等必要信息。两端确认后按本机临时资料约定处置隔离目录。授权文件、数据库和 socket 不随产品分发。同账号可修改本地文件的进程属于同一信任域，正文摘要用于防止发错，不是身份认证。
 
 ## DSH 与 Codex 的原有单次收件联测
+
+本节不适用于 Windows。Windows DSH 仅与同机 AG 通信，见上方 Windows 说明。
 
 以下角色名仅为示例，使用前确认真实工作区和双方授权。发件方先在 Codex 自己的会话运行 whoami，核实并登记本机别名。
 

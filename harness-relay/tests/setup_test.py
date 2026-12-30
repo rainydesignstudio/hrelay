@@ -20,6 +20,10 @@ PKG = Path(__file__).resolve().parents[1]
 OLD = os.getenv("HRELAY_TEST_014_ARCHIVE")
 
 
+BASELINE = os.getenv("HRELAY_TEST_0261_DIR")
+DIRECT = os.getenv("HRELAY_TEST_0270_DIR")
+
+
 class SetupTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
@@ -41,6 +45,135 @@ class SetupTest(unittest.TestCase):
 
     def install(self,*extra):
         return self.cmd("install","--host","codex",*extra,"--apply")
+
+    @unittest.skipUnless(BASELINE, "provide verified HRELAY_TEST_0261_DIR")
+    def test_link_baseline_upgrade(self):
+        old = self.cmd("install", "--host", "codex", "--host", "ag", "--apply", pkg=Path(BASELINE))
+        self.assertEqual(old["version"], "0.2.6.1")
+        self.assertEqual(self.cmd("doctor")["version"], old["version"])
+        self.cmd("install", "--host", "codex", "--apply", fail=True)
+        plan = self.cmd("upgrade")
+        self.assertEqual((plan["previous_version"], plan["previous"]), (old["version"], old["target"]))
+        self.assertEqual(plan["hosts"], ["ag", "codex"])
+        notice = self.root/"current/skills/harness-relay/LICENSE"
+        saved = notice.read_bytes()
+        notice.write_bytes(b"edited")
+        self.cmd("upgrade", "--apply", fail=True)
+        self.assertFalse((self.root/"versions"/plan["target"]).exists())
+        notice.write_bytes(saved)
+        self.assertEqual(self.cmd("upgrade", "--apply")["target"], plan["target"])
+        self.assertFalse(self.cmd("upgrade", "--apply")["changes"])
+        active = self.root/"current"
+        for args in ((), ("--apply",)):
+            error = self.cmd("rollback", *args, fail=True)["error"]
+            self.assertIn("direct compatible Link predecessor", error)
+            self.assertEqual(active.resolve().name, plan["target"])
+
+    @unittest.skipUnless(DIRECT, "provide verified HRELAY_TEST_0270_DIR")
+    def test_direct_rollback_preserves_live_state(self):
+        old = self.cmd("install","--host","ag","--host","codex","--apply",pkg=Path(DIRECT))
+        self.assertEqual(old["version"], "0.2.7.0")
+        before = old["target"]
+        ends = ["codex:11111111-1111-4111-a111-111111111111",
+                "ag:22222222-2222-4222-b222-222222222222"]
+        def link(*args):
+            return json.loads(subprocess.check_output([self.cli,"link",*args],env=self.env))
+        token = link("enable",*ends)["confirm"]
+        link("enable",*ends,"--confirm",token)
+        active = self.root/"current"
+        db = self.root/"var/routes.sqlite3"
+        upgrade = self.cmd("upgrade","--apply")
+        self.assertEqual(link("status")[0]["state"], "enabled")
+        for change, expected in (("pause","paused"),("revoke",None)):
+            link(change,*ends)
+            raw = db.read_bytes()
+            plan = self.cmd("rollback")
+            self.assertEqual(plan["target"],before)
+            self.assertEqual(active.resolve().name,upgrade["target"])
+            self.assertEqual(db.read_bytes(),raw)
+            self.assertEqual(self.cmd("rollback","--apply")["target"],before)
+            self.assertEqual(active.resolve().name,before)
+            self.assertEqual(db.read_bytes(),raw)
+            self.assertEqual([x["state"] for x in link("status")],[expected] if expected else [])
+            self.cmd("rollback","--apply",fail=True)
+            self.assertEqual(self.cmd("upgrade","--apply")["target"],upgrade["target"])
+            self.assertEqual(db.read_bytes(),raw)
+        self.assertNotEqual(link("enable",*ends)["confirm"],token)
+        self.cmd("rollback","--apply")
+        self.cmd("uninstall","--apply")
+        self.assertFalse(active.exists())
+        self.assertTrue(db.exists())
+
+    @unittest.skipUnless(DIRECT, "provide verified HRELAY_TEST_0270_DIR")
+    def test_rollback_fail_closed_and_resume(self):
+        prior = self.cmd("install","--host","codex","--apply",pkg=Path(DIRECT))
+        active = self.root/"current"
+        prev = active.resolve()
+        self.cmd("upgrade","--apply")
+        cur = os.readlink(active)
+        tmp = self.root/".switch"
+        db = self.root/"var/routes.sqlite3"
+        subprocess.check_call([self.cli,"register","fixture"],env=dict(self.env,
+            CODEX_THREAD_ID="11111111-1111-4111-a111-111111111111"), stdout=subprocess.DEVNULL)
+        def refuse():
+            saved = db.read_bytes()
+            for args in ([],["--apply"]):
+                self.cmd("rollback",*args,fail=True)
+                self.assertEqual(os.readlink(active),cur)
+                self.assertEqual(db.read_bytes(),saved)
+        for f in [prev/"bin/hrelay",prev/"skills/harness-relay/LICENSE",
+                  prev/"skills/harness-relay/scripts/links.py",prev/"receipt.json"]:
+            raw, mode = f.read_bytes(), f.stat().st_mode & 0o777
+            f.write_bytes(raw+b"x")
+            refuse()
+            f.unlink()
+            refuse()
+            f.write_bytes(raw)
+            f.chmod(mode)
+        with closing(sqlite3.connect(db)) as con:
+            for state in ("pending","unknown"):
+                with con:
+                    con.execute("INSERT OR REPLACE INTO messages VALUES (?,?,?,?,?,?)",
+                                ("0"*24,"a","b",None,state,int(time.time())))
+                refuse()
+            with con:
+                con.execute("DELETE FROM messages")
+        tmp.symlink_to(cur)
+        refuse()
+        tmp.unlink()
+        tmp.symlink_to("versions/"+prior["target"])
+        self.cmd("rollback","--apply")
+        self.assertEqual(active.resolve(),prev)
+        self.assertFalse(tmp.is_symlink())
+
+    @unittest.skipUnless(DIRECT, "provide verified HRELAY_TEST_0270_DIR")
+    def test_rollback_never_silently_restores_a_peer(self):
+        self.cmd("install","--host","codex","--apply",pkg=Path(DIRECT))
+        self.cmd("upgrade","--apply")
+        link = self.root/"current"
+        expected = os.readlink(link)
+        folder = self.root/"var/peer"
+        folder.mkdir(mode=0o700,parents=True)
+        (self.root/"var").chmod(0o700)
+        path = folder/"peer.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE binding(state)")
+            db.execute("INSERT INTO binding VALUES ('enabled')")
+            db.execute("CREATE TABLE records(state)")
+        path.chmod(0o600)
+        for op in ["rollback","disable","uninstall"]:
+            self.cmd(op,"--apply",fail=True)
+            self.assertEqual(os.readlink(link),expected)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE binding SET state='revoked'")
+            db.execute("INSERT INTO records VALUES ('unknown')")
+        self.cmd("rollback","--apply",fail=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE records SET state='accepted'")
+        before=path.read_bytes()
+        self.cmd("rollback","--apply")
+        self.cmd("upgrade","--apply")
+        self.assertEqual(path.read_bytes(),before)
 
     def test_readonly(self):
         self.assertEqual(self.cmd("doctor")["checks"]["mcp"],"unbound")
@@ -71,7 +204,7 @@ class SetupTest(unittest.TestCase):
             reply=self.cmd("install","--host","codex","--apply",exe=exe)
         self.assertFalse(reply["changes"])
         self.assertIn(str(exe),self.cli.read_text())
-        self.assertEqual(subprocess.check_output([self.cli,"--version"],env=self.env,text=True).strip(),"0.2.3.0")
+        self.assertEqual(subprocess.check_output([self.cli,"--version"],env=self.env,text=True).strip(),"0.2.7.1")
         self.assertEqual((self.root/"current/skills/harness-relay/LICENSE").read_bytes(),
                          (PKG/"LICENSE").read_bytes())
         self.assertFalse((self.root/"var").exists())
@@ -212,7 +345,7 @@ with (Path.home()/'captured').open('a') as f:
                 p.stdin.flush()
                 return json.loads(p.stdout.readline())["result"]
             got=rpc(1,'initialize',{'protocolVersion':'2025-11-25','clientInfo':{'name':'test','version':'1'},'capabilities':{}})
-            self.assertEqual(got["serverInfo"]["version"],"0.2.3.0")
+            self.assertEqual(got["serverInfo"]["version"],"0.2.7.1")
             p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             result=rpc(2,'tools/call',{'name':'whoami','arguments':{}})
             self.assertFalse(json.loads(result['content'][0]['text'])['verified'])
@@ -378,10 +511,10 @@ with (Path.home()/'captured').open('a') as f:
         (self.root/".switch").symlink_to("versions/"+new)
         self.assertEqual(version(),"0.1.4.0")
         self.cmd("upgrade","--apply")
-        self.assertEqual(version(),"0.2.3.0")
+        self.assertEqual(version(),"0.2.7.1")
         self.assertFalse(self.cmd("upgrade","--apply")["changes"])
         self.assertIn("Link",self.cmd("rollback","--apply",fail=True)["error"])
-        self.assertEqual(version(),"0.2.3.0")
+        self.assertEqual(version(),"0.2.7.1")
         self.assertEqual(sentinel.read_bytes(),b"prior state")
         self.assertEqual(os.readlink(self.root/"current"),"versions/"+new)
         self.cmd("uninstall","--apply")

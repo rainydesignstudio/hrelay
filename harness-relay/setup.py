@@ -2,7 +2,6 @@
 """Offline hrelay package check and per-user installation. No network or daemon."""
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -17,13 +16,28 @@ import sys
 import tarfile
 import time
 
-VERSION = "0.2.3.0"
+VERSION = "0.2.7.1"
 LICENSE_SHA = "4123a8a01606e7284ab7e4edd83e2721c4a24cc5947323e40f4b5d1f50a2b3e7"
 LEGACY = "0.1.4.0"
+LINK_BASE = "0.2.3.0"
+LINK_BASE_SUM = "9f1a236345522a77336cc78b04aa5aeb08a40b937560c0de3c17f13a8f85d93e"
 OLD_SUM = "fcca468130c09267872c35ba287816ebfaaf4675729be39b08e569e4ae18ed5b"
 HERE = Path(__file__).resolve().parent
 SUM = "SHA256SUMS.txt"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE / "scripts"))
+import local_platform as local
+
 HOSTS = ("codex", "ag", "dsh")
+PREDECESSOR = "0.2.7.0"
+KNOWN_MANIFESTS = {
+    LINK_BASE: LINK_BASE_SUM,
+    "0.2.6.1": "1104e0c95dee8787a77cfffd456c0c13833535b6bed780f16139eb4388ddf179",
+    PREDECESSOR: "f4ce868012783cea0c28ef175c5104a8393ebeb52ea456d9079d012183bd7cd9",
+    "0.2.6.0": "e1c7b870a01e2ca3c3fb441d955fbaf686bb24a894e66b6c99fbb8b5722c9b78",
+    "0.2.5.0": "ee1da6008ea147c53d370e87f780127b7bd5c3b3a1489f3b1e091c686e041bbe",
+    "0.2.4.0": "3ac5cd181787f18af9c96fe9a495286bc4bcab797846e835cb6604fa4948bdc0",
+}
 BASE = set("""README.md SKILL.md agents/openai.yaml
 adapters/dsh-desktop/index.mjs adapters/dsh-desktop/sessions.mjs
 scripts/ag_host.py scripts/ag_probe.py scripts/ag_sessions.py scripts/codex_host.py
@@ -34,6 +48,13 @@ tests/mcp_test.py tests/relay_test.py""".split())
 EXTRA = {"setup.py", "README.en.md", "scripts/installed.py", "tests/setup_test.py"}
 FILES = (BASE - {"scripts/ag_sessions.py"}) | EXTRA | {
     "LICENSE", "scripts/links.py", "scripts/scope_check.py", "tests/scope_test.py"}
+CLASSIC_FILES = FILES.copy()
+FILES.update({"scripts/local_platform.py", "scripts/win_native.py", "tests/portable_test.py"})
+INVENTORIES = {LINK_BASE: CLASSIC_FILES, "0.2.4.0": CLASSIC_FILES, "0.2.5.0": FILES.copy()}
+FILES.update({"scripts/pairing.py", "scripts/peer_wire.py", "tests/pair_test.py"})
+INVENTORIES.update({v: FILES.copy() for v in ("0.2.6.0", "0.2.6.1")})
+FILES.add("tests/native_test.py")
+INVENTORIES[PREDECESSOR] = FILES.copy()
 EXEC = {"scripts/hrelay.py", "scripts/hrelay_mcp.py"}
 SKILL = "skills/harness-relay/"
 RECEIPT = "receipt.json"
@@ -63,7 +84,7 @@ def present(path):
 
 
 def regular(path):
-    return stat.S_ISREG(path.lstat().st_mode)
+    return stat.S_ISREG(path.lstat().st_mode) and not local.redirected(path)
 
 
 def inspect_package(data, executables):
@@ -90,7 +111,7 @@ def from_directory(folder):
     data, execute = {}, set()
     dirs = {p for name in FILES for p in Path(name).parents}
     for p in folder.rglob("*"):
-        check(not p.is_symlink(), "symlink in package")
+        check(not local.redirected(p), "symlink in package")
         if p.is_dir():
             check(p.relative_to(folder) in dirs, "unexpected directory in package")
             continue
@@ -98,7 +119,7 @@ def from_directory(folder):
         check(key in FILES | {SUM} and regular(p) and p.stat().st_size < MAX_BYTES,
               "unexpected package entry: " + key)
         data[key] = p.read_bytes()
-        if p.stat().st_mode & 0o111:
+        if (key in EXEC if local.WINDOWS else p.stat().st_mode & 0o111):
             execute.add(key)
     return inspect_package(data, execute), data
 
@@ -128,18 +149,21 @@ def from_archive(archive):
 
 
 def private_dir(path):
-    st = path.lstat()
-    check(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077,
+    check(local.owned(path, stat.S_ISDIR),
           "expected a private owned directory (0700): " + str(path))
 
 
 def target(raw):
     path = Path(raw).expanduser()
-    check(path.is_absolute() and ".." not in path.parts and not path.is_symlink()
+    check(path.is_absolute() and ".." not in path.parts and not local.redirected(path)
           and not any(ord(c) < 32 for c in str(path)), "use a dedicated absolute --root without links")
     for ancestor in path.parents:
         if ancestor not in (Path("/tmp"), Path("/var"), Path("/etc")):
-            check(not ancestor.is_symlink(), "symlink in --root ancestry")
+            check(not local.redirected(ancestor), "symlink in --root ancestry")
+    if local.WINDOWS:
+        check(re.fullmatch(r"[a-zA-Z]:", path.drive) and
+              all(":" not in part and not part.endswith((" ", ".")) for part in path.parts[1:]),
+              "choose a local drive and a normal directory")
     path = path.resolve()
     protected = (Path.home()/".local/share/harness-relay", Path.home()/".agents/skills/harness-relay")
     check(all(path != d and d not in path.parents for d in protected), "choose a separate profile")
@@ -147,7 +171,12 @@ def target(raw):
           "keep the installation separate from the home and source directories")
     if present(path):
         private_dir(path)
-        check(all(p.name in {"var", "versions", "current", "disabled", ".switch"} for p in path.iterdir()),
+        allowed = {"var", "versions", "current", "disabled", ".switch"}
+        if local.WINDOWS:
+            allowed.add("maintenance.lock")
+            if present(path/"maintenance.lock"):
+                check(local.owned(path/"maintenance.lock", stat.S_ISREG), "unsafe profile lock")
+        check(all(p.name in allowed for p in path.iterdir()),
               "unknown files in profile; choose a dedicated --root")
         for name in ("var", "versions"):
             if present(path / name):
@@ -161,15 +190,36 @@ def load_slot(root, key):
     private_dir(folder)
     record = folder / RECEIPT
     check(regular(record), "unmanaged slot; inspect before continuing")
+    check(local.owned(record, stat.S_ISREG, private=False), "unsafe ownership record")
     raw = record.read_bytes()
     check(sha(raw) == key, "changed ownership record")
     rec = json.loads(raw)
-    check(rec["root"] == str(root) and rec["version"] in (VERSION, "0.2.2.2", "0.2.2.1", "0.2.2.0", "0.2.1.0", "0.2.0.1", "0.2.0.0", "0.1.5.0", LEGACY)
+    check(rec["root"] == str(root) and rec["version"] in (VERSION, *KNOWN_MANIFESTS, "0.2.2.2", "0.2.2.1", "0.2.2.0", "0.2.1.0", "0.2.0.1", "0.2.0.0", "0.1.5.0", LEGACY)
           and set(rec["hosts"]) <= set(HOSTS), "wrong installation owner or version")
     for name in rec["files"]:
         check(name in OWNED, "unexpected ownership entry")
     expected = {"sha256": LICENSE_SHA, "mode": 0o600}
-    if rec["version"] in (VERSION, "0.2.2.2"):
+    if rec["version"] in (VERSION, *KNOWN_MANIFESTS):
+        check(isinstance(rec["hosts"], list) and rec["hosts"] and
+              sorted(set(rec["hosts"])) == rec["hosts"], "invalid host selection")
+        check(isinstance(rec["python"], str) and Path(rec["python"]).is_absolute(),
+              "invalid interpreter receipt")
+        inventory = INVENTORIES.get(rec["version"], FILES)
+        files = {SKILL + k for k in inventory | {SUM}} | {
+            "runtime.py", "bin/hrelay", "bin/hrelay-mcp", "connect/mcp.json"}
+        if "ag" in rec["hosts"]:
+            files.update(("bin/hrelay-ag", "connect/sidecar.json"))
+        if "dsh" in rec["hosts"]:
+            files.add("connect/dsh.json")
+        check(set(rec["files"]) == files, "incomplete managed slot inventory")
+        for name, item in rec["files"].items():
+            mode = 0o700 if name.startswith("bin/") or name.removeprefix(SKILL) in EXEC else 0o600
+            check(isinstance(item, dict) and item.get("mode") == mode
+                  and isinstance(item.get("sha256"), str) and HEX.fullmatch(item["sha256"]),
+                  "invalid managed file record")
+        check(rec["version"] == VERSION or rec["files"][SKILL + SUM]["sha256"] == KNOWN_MANIFESTS[rec["version"]],
+              "unrecognized Link baseline")
+    if rec["version"] in (VERSION, *KNOWN_MANIFESTS, "0.2.2.2"):
         check(rec["files"].get(SKILL + "LICENSE") == expected, "missing license record")
     else:
         check(SKILL + "LICENSE" not in rec["files"], "unexpected legacy license record")
@@ -179,14 +229,22 @@ def load_slot(root, key):
     return rec
 
 
+def read_pointer(path):
+    if local.WINDOWS:
+        check(local.owned(path, stat.S_ISREG) and path.stat().st_size == 73,
+              "unmanaged activation path")
+        return path.read_bytes().decode("ascii")
+    check(path.is_symlink(), "unmanaged activation path")
+    return os.readlink(path)
+
+
 def pointer(root):
     links = [root / x for x in ("current", "disabled") if present(root / x)]
     check(len(links) <= 1, "conflicting activation pointers")
     if not links:
         return None, None
     link = links[0]
-    check(link.is_symlink(), "unmanaged activation path")
-    name = os.readlink(link)
+    name = read_pointer(link)
     check(re.fullmatch(r"versions/[0-9a-f]{64}", name), "invalid activation pointer")
     key = name.split("/")[1]
     load_slot(root, key)
@@ -201,7 +259,9 @@ def differences(folder, rec):
     changed, missing = [], []
     files = rec["files"]
     for p in folder.rglob("*"):
-        check(not p.is_symlink(), "link inside managed slot")
+        check(not local.redirected(p), "link inside managed slot")
+        if local.WINDOWS:
+            check(local.win_native.private_owner(p), "unsafe ACL in managed slot")
         if not p.is_dir():
             check(regular(p), "special file inside managed slot")
             k = p.relative_to(folder).as_posix()
@@ -211,7 +271,7 @@ def differences(folder, rec):
         p = folder / name
         if not present(p):
             missing.append(name)
-        elif not regular(p) or digest(p.read_bytes(), stat.S_IMODE(p.stat().st_mode)) != expected:
+        elif not regular(p) or digest(p.read_bytes(), expected["mode"] if local.WINDOWS else stat.S_IMODE(p.stat().st_mode)) != expected:
             changed.append(name)
     return sorted(changed), sorted(missing)
 
@@ -221,6 +281,16 @@ def intact(root, key):
     changed, missing = differences(root / "versions" / key, rec)
     check(not changed and not missing, "changed or missing files; preserve edits before switching: "
           + ", ".join((changed + missing)[:4]))
+    if rec["version"] in (VERSION, *KNOWN_MANIFESTS):
+        folder = root / "versions" / key
+        manifest = (folder / SKILL / SUM).read_bytes()
+        expected = KNOWN_MANIFESTS.get(rec["version"]) or sha((HERE / SUM).read_bytes())
+        check(sha(manifest) == expected, "wrong product manifest")
+        for line in manifest.decode().splitlines():
+            digest, name = line.split("  ", 1)
+            check(rec["files"][SKILL + name]["sha256"] == digest, "payload disagrees with manifest")
+        check(rec["files"]["runtime.py"] == rec["files"][SKILL + "scripts/installed.py"],
+              "bootstrap differs from managed source")
     return rec
 
 
@@ -242,17 +312,33 @@ def build(root, package, hosts, previous):
         if endpoint == "ag" and "ag" not in hosts:
             continue
         cmd = shlex.join([exe, "-IB", str(current / "runtime.py"), endpoint])
-        files["bin/" + name] = (('#!/bin/sh\nexec ' + cmd + ' "$@"\n').encode(), 0o700)
+        if local.WINDOWS:
+            script = ("import os,sys,pathlib\n"
+                      "runtime=str(pathlib.Path(__file__).resolve().parents[1]/'runtime.py')\n"
+                      f"os.execv(sys.executable,[sys.executable,'-IB',runtime,'{endpoint}',*sys.argv[1:]])\n")
+        else:
+            script = '#!/bin/sh\nexec ' + cmd + ' "$@"\n'
+        files["bin/" + name] = (script.encode(), 0o700)
     def connect(key, value):
         files["connect/" + key + ".json"] = (encoded(value), 0o600)
-    connect("mcp", {"command": str(current / "bin/hrelay-mcp"), "args": []})
+    def launch(endpoint):
+        if local.WINDOWS:
+            return {"command": exe, "args": ["-IB", str(HERE/"setup.py"), "run",
+                                              "--root", str(root), "--", endpoint]}
+        if endpoint == "mcp":
+            return {"command": str(current / "bin/hrelay-mcp"), "args": []}
+        return {"command": exe, "args": ["-IB", str(current / "runtime.py"), endpoint]}
+    connect("mcp", launch("mcp"))
     if "ag" in hosts:
         connect("sidecar", {"display_name": "Harness Relay", "description": "Local hrelay receiver",
-                "command": exe, "args": ["-IB", str(current / "runtime.py"), "ag"],
+                **launch("ag"),
                 "restart_policy": "on-failure"})
     if "dsh" in hosts:
-        connect("dsh", {"entry": str(current / SKILL / "adapters/dsh-desktop/index.mjs"),
-                        "enabled": False})
+        if local.WINDOWS:
+            connect("dsh", {"transport": "receive-once", "peer": "ag", "wake": False})
+        else:
+            connect("dsh", {"entry": str(current / SKILL / "adapters/dsh-desktop/index.mjs"),
+                            "enabled": False})
     meta = {"version": version, "hosts": sorted(hosts), "python": exe, "root": str(root),
             "previous": previous, "files": {k: digest(*v) for k, v in files.items()}}
     files[RECEIPT] = (encoded(meta), 0o600)
@@ -260,17 +346,18 @@ def build(root, package, hosts, previous):
 
 
 def write_new(path, data, mode):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    local.private_mkdir(path.parent)
     with path.open("xb") as f:
         f.write(data)
-        os.fchmod(f.fileno(), mode)
+        if not local.WINDOWS:
+            os.fchmod(f.fileno(), mode)
         f.flush()
         os.fsync(f.fileno())
 
 
 def prepare_slot(root, key, files):
     folder = root / "versions" / key
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    local.private_mkdir(folder)
     private_dir(folder)
     if not present(folder / RECEIPT):
         check(not any(folder.iterdir()), "unrecognized incomplete installation")
@@ -288,7 +375,7 @@ def busy(root):
     var = root / "var"
     if var.is_dir() and any(var.glob("*.sock")):
         return True
-    if not root.exists():
+    if not root.exists() or (local.WINDOWS and not present(root/"maintenance.lock")):
         return False
     try:
         with directory_lock(root):
@@ -297,14 +384,7 @@ def busy(root):
         return True
 
 
-@contextlib.contextmanager
-def directory_lock(root):
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
-    finally:
-        os.close(fd)
+directory_lock = local.lock
 
 
 def links_for(hosts):
@@ -316,13 +396,27 @@ def links_for(hosts):
     if "ag" in hosts:
         steps.append("AG: register current/connect/sidecar.json under a free automation name. "
                      "Start it in Antigravity, then run doctor again.")
-    if "dsh" in hosts:
+    if "dsh" in hosts and local.WINDOWS:
+        steps.append("DSH: run receive --from ag:ID in the original DSH shell. No wake plugin.")
+    elif "dsh" in hosts:
         steps.append("DSH: ordinary receive is one-shot. Wake needs an approved adapter "
                      "and a separate grant; see current/connect/dsh.json and README.")
+    if local.WINDOWS:
+        steps[0] = ("Keep the matching unpacked installer. Use python -IB setup.py run "
+                    "--root ROOT -- cli COMMAND. Register only the selected slot config.")
     return steps
 
 
-def receiver_state(root):
+def receiver_state(root, installed_version):
+    if local.WINDOWS:
+        try:
+            data = local.win_native.request(root/"var", {"op": "status"}, 2)
+        except (OSError, EOFError, ValueError):
+            return "offline"
+        if (not data.get("instance") or data.get("version") != installed_version
+                or data.get("link") != 1 or data.get("handoff") != 1):
+            return "outdated"
+        return "ready" if data.get("online") and data.get("agentapi") else "not-ready"
     path = root / "var/ag.sock"
     if not present(path):
         return "offline"
@@ -339,6 +433,10 @@ def receiver_state(root):
         if not isinstance(data, dict) or not data.get("online"):
             return "offline"
         if data.get("handoff") != 1 or type(data.get("link")) is not int or data["link"] != 1 or not data.get("instance"):
+            return "outdated"
+        # The 0.2.3.0 receiver has no version field. Never infer an exact
+        # version for newer slots from a compatible protocol alone.
+        if data.get("version", LINK_BASE) != installed_version:
             return "outdated"
         return "ready" if data.get("agentapi") else "not-ready"
     except (OSError, ValueError):
@@ -370,22 +468,26 @@ def doctor(root, state, key, selected):
         if host not in rec.get("hosts", ()):
             warnings.append("Not selected: " + host + ". Preview install --host " + host + ".")
         if host == "codex":
-            ok = bool(shutil.which("codex") or os.access(
-                "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", os.X_OK))
+            ok = bool(local.locate_codex())
         elif host == "ag":
-            ok = os.access(Path.home()/".gemini/antigravity/bin/agentapi", os.X_OK)
-            checks["ag_receiver"] = receiver_state(root)
+            ok = bool(local.locate_ag())
+            checks["ag_receiver"] = receiver_state(root, rec.get("version"))
             if checks["ag_receiver"] != "ready":
                 warnings.append("AG receiver " + checks["ag_receiver"] +
                                 ". Check this profile's registered component; reload only if authorized.")
         else:
-            ok = Path("/Applications/DSH Desktop.app").is_dir()
-            checks["dsh_wake"] = "not-verified"
+            if local.WINDOWS:
+                base = Path.home()/"AppData/Local/Programs/DSH Desktop"
+                ok = local.win_native.local_program(base, base/"DSH Desktop.exe")
+                checks["dsh_wake"] = "unsupported"
+            else:
+                ok = Path("/Applications/DSH Desktop.app").is_dir()
+                checks["dsh_wake"] = "not-verified"
         checks[host] = "found" if ok else "not-found"
         if not ok:
             warnings.append("Check the installation and PATH for " + host + ".")
     for host, name in (("ag", "ag.sock"), ("dsh", "ds-"+"0"*36+".sock")):
-        if host in hosts and len(os.fsencode(root/"var"/name)) >= 104:
+        if not local.WINDOWS and host in hosts and len(os.fsencode(root/"var"/name)) >= 104:
             warnings.append("Use a shorter profile path for " + host + " Unix sockets.")
     if present(root / ".switch"):
         warnings.append("Unfinished switch. Repeat the same plan before any other change.")
@@ -430,12 +532,12 @@ def retire_links(root, apply):
     path = root / "var/routes.sqlite3"
     if not present(path):
         return False
-    check(regular(path) and path.stat().st_uid == os.getuid(), "invalid profile ledger")
+    check(local.owned(path, stat.S_ISREG, private=False), "invalid profile ledger")
     with path.open("rb") as f:
         if f.read(16) != b"SQLite format 3\x00":
             return False  # preserve opaque legacy data
     mode = "rw" if apply else "ro"
-    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=" + mode)) as db:
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='links'").fetchone():
             return False
@@ -448,6 +550,49 @@ def retire_links(root, apply):
         return True
 
 
+def check_idle_ledger(root):
+    """A stopped receiver alone does not settle an interrupted submission."""
+    dbfile = root / "var/routes.sqlite3"
+    check(not any(present(dbfile.with_name(dbfile.name + s)) for s in ("-wal", "-shm", "-journal")),
+          "unsettled database; check the original operation first")
+    if not present(dbfile):
+        return
+    check(local.owned(dbfile, stat.S_ISREG),
+          "unsafe route database")
+    with dbfile.open("rb") as f:
+        header = f.read(20)
+    check(header[:16] == b"SQLite format 3\x00" and header[18:20] == b"\x01\x01",
+          "unsupported or damaged route database")
+    with contextlib.closing(sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        check(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "damaged route database")
+        count, expired = db.execute(
+            "SELECT count(*),sum(ts<?) FROM messages WHERE state IS NULL OR "
+            "state NOT IN ('accepted','queued','delivered')", (int(time.time())-30*86400,)).fetchone()
+        check(not count, f"{count} unsettled deliveries ({expired or 0} beyond retention); "
+              "reconcile original records or keep this profile disabled")
+        # Fail closed on incompatible Link tables, even when no rows are active.
+        db.execute("SELECT a,b,state,generation,revision FROM links LIMIT 0")
+        db.execute("SELECT mid,generation,revision,alias,claimed FROM link_messages LIMIT 0")
+
+
+def check_peer_retired(root):
+    folder = root/"var/peer"
+    if not present(folder):
+        return
+    private_dir(folder)
+    dbfile = folder/"peer.sqlite3"
+    check(local.owned(dbfile,stat.S_ISREG), "unsafe peer ledger")
+    check(not any(folder.glob("*.key")), "revoke the peer and retire its key first")
+    with contextlib.closing(sqlite3.connect(dbfile.as_uri()+"?mode=ro",uri=True,timeout=1)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        check(db.execute("SELECT state FROM binding").fetchall()==[("revoked",)],
+              "revoke the peer before changing the installation")
+        check(not db.execute("SELECT 1 FROM records WHERE state NOT IN ('accepted','queued','rejected')").fetchone(),
+              "unsettled peer delivery; reconcile the original IDs")
+
+
 def transition(args, root, state, key, package, apply):
     op = args.operation
     result = {"apply": apply, "changes": [], "kept": [], "previous": key,
@@ -456,6 +601,8 @@ def transition(args, root, state, key, package, apply):
     tmp = root / ".switch"
     active = root / "current"
     disabled = root / "disabled"
+    if op in ("uninstall","rollback","disable","upgrade"):
+        check_peer_retired(root)
     if op == "uninstall":
         check(not present(tmp), "finish the interrupted switch first")
         remove, keep = removable(root)
@@ -491,8 +638,12 @@ def transition(args, root, state, key, package, apply):
         check(state == "current" and prior.get("previous"), "no active rollback target")
         new = prior["previous"]
         record = intact(root, new)
-        check(record["version"] == VERSION,
-              "rollback blocked: previous version cannot enforce Link; disable this profile instead")
+        check(prior["version"] == VERSION and record["version"] == PREDECESSOR and new != key,
+              "rollback blocked: only the direct compatible Link predecessor can be activated")
+        check(record["hosts"] == prior["hosts"] and record["python"] == prior["python"]
+              and os.access(record["python"], os.X_OK), "incompatible hosts or Python")
+        check_idle_ledger(root)
+        result["kept"].append("var/")
         files = None
     else:
         version, data = package
@@ -502,12 +653,18 @@ def transition(args, root, state, key, package, apply):
             check(state == "current", "upgrade needs an active profile")
             check(version == VERSION, "use rollback to restore a prior version")
             check(not args.host, "upgrade keeps selected hosts")
+            if prior["version"] in KNOWN_MANIFESTS:
+                check(prior["python"] == os.path.abspath(sys.executable),
+                      "use the original Python for Link upgrade")
+                check_idle_ledger(root)
         elif prior:
             check(prior["version"] == version, "use upgrade or rollback to change versions")
         selected = set(args.host or []) | set(prior["hosts"] if prior else ())
         check(selected, "choose at least one --host")
+        check(not local.WINDOWS or "dsh" not in selected or "ag" in selected,
+              "Windows DSH requires --host ag in the same installation")
         for host, name in (("ag", "ag.sock"), ("dsh", "ds-" + "0"*36 + ".sock")):
-            if host in selected:
+            if host in selected and not local.WINDOWS:
                 check(len(os.fsencode(root/"var"/name)) < 104,
                       "choose a shorter --root for " + host + " sockets")
         oldkey = key if prior and prior["version"] != version else (prior or {}).get("previous")
@@ -530,7 +687,7 @@ def transition(args, root, state, key, package, apply):
         check(not present(tmp), "finish the interrupted switch first")
         return result
     if present(tmp):
-        check(tmp.is_symlink() and os.readlink(tmp) == "versions/" + new,
+        check(read_pointer(tmp) == "versions/" + new,
               "conflicting switch; inspect the interrupted operation")
     if files is not None:
         folder = root / "versions" / new
@@ -544,7 +701,10 @@ def transition(args, root, state, key, package, apply):
             disabled.rename(active)
         else:
             if not present(tmp):
-                tmp.symlink_to("versions/" + new)
+                if local.WINDOWS:
+                    write_new(tmp, ("versions/" + new).encode("ascii"), 0o600)
+                else:
+                    tmp.symlink_to("versions/" + new)
             os.replace(tmp, active)
         result["profile"] = "current"
     return result
@@ -552,6 +712,9 @@ def transition(args, root, state, key, package, apply):
 
 def operate(args):
     check(sys.version_info >= (3, 10), "Python 3.10+ required")
+    if local.WINDOWS:
+        check(sys.version_info >= (3, 13), "Windows requires Python 3.13+")
+        check(args.operation == "verify" or not args.archive, "use a native unpacked Windows distribution")
     op = args.operation
     check(not args.apply or op not in ("doctor", "verify"), "read-only command")
     check(not args.archive or op in ("verify","install","upgrade"), "unexpected --archive")
@@ -571,8 +734,10 @@ def operate(args):
         check(not busy(root), "profile in use; stop only its authorized components first")
         result = transition(args, root, state, key, package, False)
         if args.apply and result["changes"]:
-            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            local.private_mkdir(root)
             private_dir(root)
+            if local.WINDOWS and not present(root/"maintenance.lock"):
+                write_new(root/"maintenance.lock", b"", 0o600)
             with directory_lock(root):
                 check(target(str(root)) == root, "profile changed")
                 check(pointer(root) == (state,key), "installation changed; review again")
@@ -581,7 +746,35 @@ def operate(args):
     return {"root":str(root), **result}
 
 
+def launch_windows():
+    import runpy
+    check(local.WINDOWS and len(sys.argv) >= 6 and sys.argv[2] == "--root"
+          and sys.argv[4] == "--" and sys.argv[5] in ENTRY.values(),
+          "expected run --root ROOT -- cli|ag|mcp [args...]")
+    root = target(sys.argv[3])
+    with local.lock(root, shared=True):
+        state, key = pointer(root)
+        check(state == "current", "inactive profile")
+        rec = intact(root, key)
+        check(rec["version"] == VERSION and rec["python"] == os.path.abspath(sys.executable),
+              "use the active version and original interpreter")
+        entry = root/"versions"/key/"runtime.py"
+        sys.argv = [str(entry), *sys.argv[5:]]
+        runpy.run_path(str(entry), run_name="__main__")
+
+
 def main():
+    if local.WINDOWS:
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8")
+    if sys.argv[1:2] == ["run"]:
+        try:
+            launch_windows()
+            return 0
+        except (Problem, OSError, ValueError, KeyError, TypeError) as e:
+            print(str(e), file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["verify", "doctor", "install", "upgrade", "rollback",
                                               "disable", "uninstall"])
