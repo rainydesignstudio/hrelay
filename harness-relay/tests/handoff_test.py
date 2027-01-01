@@ -96,6 +96,7 @@ class Handoff(unittest.TestCase):
 
     def test_report_with_uncertain_parent_or_ambiguous_fields(self):
         self.cli(A,'register','test')
+        self.cli(A,'send',C,'fixture','--dry-run')  # aliases no longer initialize the ledger
         m,r=new_id(),new_id()
         meta=dict(CODE,kind='reply',**BLOCKED)
         with closing(sqlite3.connect(self.cl.db)) as db, db:
@@ -140,6 +141,7 @@ class Handoff(unittest.TestCase):
 
     def test_pair_checks_binding_viewer_and_redacts_invalid_reply(self):
         self.cli(A,'register','test')
+        self.cli(A,'send',C,'fixture','--dry-run')  # aliases no longer initialize the ledger
         mid,rid=new_id(),new_id()
         with closing(sqlite3.connect(self.cl.db)) as db, db:
             now=int(time.time())

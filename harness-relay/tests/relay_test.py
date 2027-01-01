@@ -19,6 +19,7 @@ class RelayTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home=pathlib.Path(temp.name)
         self.state=self.home/'.local/share/harness-relay'
+        self.cmd(CX,'mode','default','standard')
     def env(self,host):
         h,uid=addr(host)
         return {'HOME':str(self.home),'PATH':'/opt/homebrew/bin:/usr/bin:/bin',ENV[h]:uid}
@@ -120,6 +121,14 @@ class PairTest(unittest.TestCase):
         self.home=pathlib.Path(t.name)
         self.state=self.home/'.local/share/harness-relay'
         self.store=self.state/'routes.sqlite3'
+        if self._testMethodName!='test_off_and_pinned_preview':
+            self.activate()
+
+    def activate(self):
+        self.cli('mode','default','standard')
+        # Seed a durable schema for legacy and transport unit fixtures.
+        with closing(hrelay.connect(self.state.resolve())):
+            pass
 
     def cli(self,*args,actor=None,error=None):
         env={'HOME':str(self.home),'PATH':'/usr/bin:/bin'}
@@ -146,6 +155,7 @@ class PairTest(unittest.TestCase):
     def test_off_and_pinned_preview(self):
         self.assertEqual(self.cli('link','status'),[])
         self.assertFalse(self.state.exists())
+        self.activate()
         self.cli('register','pilot',actor=AG)
         self.cli('link','enable',OTHER,CX,error='REQUEST_FAILED')
         self.cli('link','enable',CX,'ag:pilot',error='REQUEST_FAILED')
@@ -297,6 +307,9 @@ class QueryTest(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def fixture(self, state='queued'):
+        self.invoke('mode','default','standard')
+        with closing(hrelay.connect(self.path.parent)):
+            pass
         self.invoke('register','origin')
         for peer in (AG,DS):
             opts=('link','enable',CX,peer)
@@ -411,6 +424,8 @@ class QueryTest(unittest.TestCase):
         self.assertEqual(rec['reply_check']['result'],'not_found')
         self.assertEqual(before,self.path.read_bytes())
         self.invoke('register','later')
+        self.assertEqual(before,self.path.read_bytes())
+        self.invoke('send',AG,'retention','--dry-run')
         self.assertIsNone(db.execute('SELECT mid FROM messages WHERE mid=?',(self.rid,)).fetchone())
 
     def test_reply_states_and_conflicts(self):
@@ -483,6 +498,7 @@ class QueryTest(unittest.TestCase):
         self.assertEqual(db.execute('SELECT count(*) FROM messages').fetchone(),(2,))
 
     def test_disconnect_before_any_delivery_and_during_dispatch(self):
+        self.invoke('mode','default','standard')
         mid='c'*24
         opts=('link','enable',CX,AG)
         self.invoke(*opts,'--confirm',self.invoke(*opts)['confirm'])

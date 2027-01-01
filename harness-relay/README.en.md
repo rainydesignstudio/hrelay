@@ -1,12 +1,36 @@
-# Harness Relay 0.2.7.1
+# Harness Relay 0.2.8.1
 
 [中文](README.md) · [Agent instructions](SKILL.md)
 
 Use one trusted local account. Use Python 3.10+ (3.13+ on Windows). The CLI and stdio server use the standard library. DSH wake and its tests need a runtime with node:sqlite. Examples include an optional `rtk proxy` prefix. Remove it if unavailable. Keep the extracted distribution as the maintenance tool.
 
-Verify the 0.2.7.1 tag and published digest at [hrelay](https://github.com/rainydesignstudio/hrelay). Original hrelay material is under [MIT](LICENSE). Obtain hosts and external components under their own terms.
+Verify the 0.2.8.1 tag and published digest at [hrelay](https://github.com/rainydesignstudio/hrelay). Original hrelay material is under [MIT](LICENSE). Obtain hosts and external components under their own terms.
 
 hrelay only delivers across different host types. Within one host, use native messaging even across workspaces. If unavailable, stop and report the gap. Do not relay through a third host. Across hosts, reuse the approved entry and routing store. Go to [daily messaging](#one-authorized-round-trip). In a new session check only relevant changes in identity, workspace, target and authority. Saved configuration does not guarantee a live receiver after restart.
+
+## Choose a default mode
+
+One installation includes all three modes. Set a default for this installation and override it for individual sending sessions. Replies keep the original message’s mode.
+
+| Feature | Lite | Standard | Advanced |
+|---|---|---|---|
+| Local addressing, aliases, Links and messaging | Yes | Yes | Yes |
+| Replies and duplicate protection | Until timeout or relay restart | By original ID | By original ID |
+| Message metadata | Temporary memory only | Local, 30 days | Local, 30 days |
+| Receipt history, handoffs and recovery | — | Yes | Yes |
+| MCP and supported empty session creation | — | — | Optional |
+| DSH wake and device pairing | — | — | Optional |
+
+Choose Lite for quick exchanges, Standard for tracking work and resuming it later, or Advanced for extra integrations.
+hrelay does not persist message bodies in any mode. Hosts may keep conversation history. Mode selection grants no communication or task permissions. Integrations require separate setup and depend on host and platform support.
+
+**All three modes are included. Which default should this installation use?** Ask after showing this table unless the user already chose. Pass `--mode lite`, `--mode standard` or `--mode advanced` to install. Non-interactive setup without a choice exits without installing. Lite needs an existing Codex and AG pair and the AG receiver. Choose Standard or Advanced for DSH one-shot delivery.
+
+### Send and reply in Lite
+
+The examples below assume Lite for Codex with AG, Standard for AG with DSH. Use the authorized default in both preview and apply. See `hrelay mode list` and `hrelay mode show`. Use `hrelay mode set standard` or `hrelay mode clear` for this initiating session. Only change the installation default with explicit permission using `hrelay mode default lite`. Choices in `var/config.json` use full sender addresses. `var/relations.json` holds aliases and Links. Keep both private. For isolated source development, start in an empty dedicated HOME with `python3 -IB scripts/hrelay.py mode default lite` or another explicit choice. Do not reuse legacy manual directories. Use the CLI to avoid conflicting changes.
+
+After Link approval, send once with `hrelay send TARGET "hello"`. The authorized recipient uses `hrelay reply MID "reply" --reply-ref REF` with the original Lite id and reply_ref. Do not copy an address from message text. The optional `--dry-run` reserves a Lite send ID in memory. Reuse that exact ID with `--id`, the same target and text. Each reference permits one reply at most for up to 48 hours. Receiver restart, Link changes or expiry invalidate it. A full window rejects new requests. With an uncertain result, stop and reconcile with the parties. Never retry with a fresh ID. Later receipt, handoff and history examples cover durable messages only. An existing durable exchange remains queryable after changing modes. MCP, creation, wake and peer connections require Advanced and their own approvals.
 
 ## Windows and Linux ARM64 candidates
 
@@ -15,7 +39,7 @@ Use the POSIX example with the linux-arm64 archive for offline Linux core checks
 ```powershell
 $R = Join-Path $env:LOCALAPPDATA 'hrelay-lab'
 python -IB setup.py verify
-python -IB setup.py install --root $R --host ag --host dsh
+python -IB setup.py install --mode standard --root $R --host ag --host dsh
 # After approved installation
 python -IB setup.py doctor --root $R
 python -IB setup.py run --root $R -- cli --version
@@ -30,7 +54,7 @@ Use a separate installation under one trusted Windows account. No intermediate p
 
 - For a new installation, select AG and DSH together as above.
 - With AG active on this version, follow the maintenance precautions below first. From the original extracted directory, use the original Python to run `python -IB setup.py install --root $R --host dsh`. This keeps AG. Re-enable a disabled profile with its original settings first.
-- For a supported older AG installation, follow the maintenance precautions below. Run `python -IB setup.py upgrade --root $R` from the new distribution with the original interpreter and no `--host`. Check the entry point and hosts before adding DSH as above. A slot without DSH is then ineligible for rollback.
+- For supported older AG installations use the original interpreter in the new directory. Run `python -IB setup.py upgrade --root $R` without `--host`. Verify before adding DSH. Rollback is blocked.
 
 Refresh registrations from the target slot after each switch. Use `setup.py run` from the active version. Register the receiver only in AG. `connect/dsh.json` describes capabilities. No wake plugin is needed.
 
@@ -43,8 +67,8 @@ Connect each required host and capability once per installation. Confirm that th
 Use a trusted source for the archive digest. In an empty directory, verify the external checksum and extract the verified archive.
 
 ```sh
-rtk proxy shasum -a 256 -c harness-relay-macos-0.2.7.1.sha256
-rtk proxy tar -xzf harness-relay-macos-0.2.7.1.tar.gz
+rtk proxy shasum -a 256 -c harness-relay-macos-0.2.8.1.sha256
+rtk proxy tar -xzf harness-relay-macos-0.2.8.1.tar.gz
 ```
 
 Enter the extracted harness-relay directory. Set ROOT to a dedicated absolute path outside the package, owned by your account with mode 0700. The default is shown below. For a trial, use a fresh short path. Use the same ROOT and interpreter throughout. Inspect every proposed change before applying it with the user's permission.
@@ -53,8 +77,8 @@ Enter the extracted harness-relay directory. Set ROOT to a dedicated absolute pa
 rtk proxy python3 -IB setup.py verify
 ROOT="$HOME/.local/opt/hrelay"
 rtk proxy python3 -IB setup.py doctor --root "$ROOT" --json
-rtk proxy python3 -IB setup.py install --root "$ROOT" --host codex --host ag
-rtk proxy python3 -IB setup.py install --root "$ROOT" --host codex --host ag --apply
+rtk proxy python3 -IB setup.py install --mode lite --root "$ROOT" --host codex --host ag
+rtk proxy python3 -IB setup.py install --mode lite --root "$ROOT" --host codex --host ag --apply
 H="$ROOT/current/bin/hrelay"
 rtk proxy "$H" --version
 rtk proxy python3 -IB setup.py doctor --root "$ROOT"
@@ -232,9 +256,10 @@ Prefer reliable, approved native events when available. An optional observer can
 These commands send real messages over an enabled Link. Use the approved entry H and full address TARGET. Keep private content and credentials out of messages and metadata.
 
 - With identity, target and permission established, send once with `rtk proxy "$H" send "$TARGET" "$NOTE"`.
-- Use the envelope ID as MID. Only the original recipient, authorized and sure no reply was sent, may run `rtk proxy "$H" reply "$MID" "$ACK"` once.
+- Lite requires the original ID and reply_ref. An acknowledgment consumes the sole reply. Switching modes cannot add history. For ordinary Standard or Advanced messages, only the authorized original recipient may use `rtk proxy "$H" reply "$MID" "$ACK"` once after ruling out a prior reply.
+- For separate acknowledgment and delivery, check permissions, count and reviewers first. Only use verified structured support. Use distinct reply IDs under one original for the same pair. Amendments must cite an existing report. Check a separate route for a different reviewer.
 
-Ordinary messages need no handoff. For recovery, retain distinct 24-character lowercase hex IDs beforehand. Add `--id "$MID"` to send and `--id "$RID"` to reply. Keep separate safeguards for installation, maintenance, session creation and explicit wake.
+Ordinary messages need no handoff. The following ID, preview and lookup rules apply to Standard and Advanced. For recovery, retain distinct 24-character lowercase hex IDs beforehand. Add `--id "$MID"` to send and `--id "$RID"` to reply. Keep separate safeguards for installation, maintenance, session creation and explicit wake.
 
 - Preview with `--dry-run` as needed. It cannot reserve IDs, detect duplicates, pin aliases or prove delivery. Pass the candidate ID explicitly to reuse it. Recheck the full address after an alias change.
 - Skip lookups when the envelope, replies and handling records suffice. An incoming message does not rule out a prior reply. With only the original ID, use `receipt "$MID"`. If both IDs are known and in doubt, check them together. An empty ordinary reply list can hide pending attempts.
@@ -301,40 +326,39 @@ Disabled by default. Use two separate managed profiles for one operator, Mac Cod
 3. On Mac run `H peer serve`. Use an authorized, separate Windows AG automation with the verified Python executable and arguments -IB, absolute setup.py path, run, --root, profile path, --, cli, peer, connect. Start from AG Automations. Windows initiates the connection. Mutual TLS 1.3, exact certificates and matching plans are required. A disconnect ends the session. Check current grants before restarting.
 4. At the original workspace root use `H peer send MID -` or `H peer reply RID MID -` with text on stdin. Keep unique 24-digit lowercase hexadecimal IDs. Read `H peer receipt MID` locally. After a lost acknowledgement the original sender can reconcile with `H peer check MID` on reconnect. Do not replay or change IDs. Verify actual intake separately. Preserve unknowns for review.
 5. Inspect `H peer status`. Either operator can issue `H peer pause` or `H peer revoke` offline. Local stop takes effect first. Without confirmation stop the other endpoint separately. Resume by pausing both sides and approving the next revision with unchanged parameters. After revocation, revoke both ends, regenerate keys and pair again. Do the same for identity, workspace or expiry changes. Previously dispatched work cannot be recalled.
-6. Revoke, reconcile and stop both workers before maintenance. Revocation removes local keys. The separate peer ledger retains deduplication and retirement metadata, never text. Do not restore older data over it. Rollback must not reactivate a pair. Local commands never fall back to a remote transport.
+6. Revoke, reconcile and stop both workers before maintenance. Revocation removes local keys. The separate peer ledger retains deduplication and retirement metadata, never text. Do not restore older data over it. Same-version recovery must not reactivate a pair. Local commands never fall back to a remote transport.
 
 Use a trusted OpenSSL 3 at HRELAY_TEST_OPENSSL and run `python3 -IB tests/pair_test.py` for loopback-only TLS tests with temporary keys. Real host delivery requires separate evidence.
 
 ## Maintenance and recovery
 
-Keep the full new distribution. Even after rollback, uninstall with a tool that recognizes every installed version. Legacy records retain their original inventories. The extra runtime.py.LICENSE covers only the new bootstrap for a legacy archive. Uninstall preserves edits with their notice. If a managed notice is changed or missing, protect edits and restore the notice from the trusted matching release first.
+Keep the distribution. Uninstall with a tool recognizing all slots. Check legacy inventories separately. The extra runtime.py.LICENSE covers the new bootstrap for legacy packages only. Preserve edits and their notices. Restore damaged notices from trusted matching originals first.
 
 Stop sending. Writes can purge messages older than 30 days. Preserve a read-only record first and reconcile outstanding deliveries by ID, even if expired. For paired devices verify revocation and key removal on both sides. Stop waiters, this receiver and its MCP server. Preserve the latest `var/`, receipts and registrations. Upgrade with the same interpreter and hosts. Aliases, unexpired messages and Links carry over.
 
-For managed public macOS 0.2.3.0, check the release evidence for direct upgrade and recovery first. Keep your version if your setup was not covered. Use the new `upgrade` directly without intermediate packages. With 0.2.7.1 active, `rollback` accepts only the intact 0.2.7.0 slot directly named by its receipt, with matching hosts and interpreter. Check `previous_version`, `target` and hosts. You cannot roll back to 0.2.3.0.
+Managed 0.2.7.1 imports aliases and Links and defaults to Advanced without enabling integrations. Existing 0.2.8.0 retains config.json, relations.json, overrides and stops. Stop on missing or invalid controls. Never recover permissions from a stale ledger. For 0.2.3.0 follow only a tested path in the release notes or stay put. No 0.2.8.0 download is needed.
 
-Rollback switches the program and retains new records, pauses and revocations. Keep the newer installer to maintain all slots. Stop and preserve the installation if components are busy, deliveries are unresolved or files or licenses conflict. Never clear the ledger, edit pointers or overwrite newer data with an old snapshot.
+Rollback is blocked for all earlier releases, including 0.2.8.0. On interruption stop traffic and check current and the latest data. Before activation reconcile changes, preview again and resume only the same target. Stop on conflict. After activation preserve new records and revocations and recover the same version as below. Never repoint current or replace newer data.
 
-Check actual receipt, reply and handback at the endpoints. Transport states alone do not show completion. Link upgrades and rollbacks reject unsettled rows, counting those older than 30 days separately. If unsure, stop sending and preserve the evidence. Never erase records to force a switch. Reload only an approved active receiver from its matching registration and check doctor. Verify the original registration and process separately on 0.2.3.0, whose receiver does not report its version.
+Transport states alone prove no handback. Check receipt and reply at the endpoints. Upgrading a recognized older Link installation rejects unsettled records and counts expired ones separately. Rollback does not report that count. Never erase records to proceed. Reload only approved receivers and check the process and doctor. For 0.2.3.0 check registration and process separately.
 
 Choose only the required operations below. Preview each from the trusted unpacked installer. If approved, repeat with the same arguments and `--apply`, then verify.
 
 ```sh
 rtk proxy python3 -IB setup.py upgrade --root "$ROOT"
-rtk proxy python3 -IB setup.py rollback --root "$ROOT"
 rtk proxy python3 -IB setup.py disable --root "$ROOT"
 rtk proxy python3 -IB setup.py uninstall --root "$ROOT"
 ```
 
 1. Only for optional development checks, import the verified 0.1.4.0 archive into an empty LAB root with `install --host codex --archive "$OLD" --root "$LAB"`. Only the pinned legacy manifest is accepted. The launcher and data are isolated. The legacy payload and manual installs remain unchanged.
-2. After upgrade, check `--version`, `whoami`, existing records and required capabilities. Inspect the active slot after interruption. Before activation, resume only the same plan. Keep both slots if rollback is refused. Disable if necessary. Confirm new pairs when migrating from versions without Link. Old messages confer no authority. Archiving leaves active pairs enabled.
+2. Check version, identity, defaults, overrides, Links and original IDs. If offline, check registration, interpreter and instance before an approved same-version reload. Protect damaged slots. Do not assume install can repair them.
 3. `disable` detaches the entry point. Check that `current` is absent and the receiver offline. Re-enable an intact profile with `install` using the same version and settings. `uninstall` revokes enabled and paused Links and removes only unchanged managed files. Check registrations, processes, edits and retained `var/` separately. Never clear data without permission.
-   With approval to revoke and reinstall, run `link revoke` before disabling or uninstalling. Cover each full address pair, including first previews and previews made after revocation. `link status` omits some of these pairs. Uninstall does not invalidate every preview. Stop if scope or revocation is uncertain. After uninstalling, reinstall this trusted version in the same root. Verify the program and latest ledger. Use fresh previews only for newly approved pairs. Never reuse old previews.
+   Before an approved revoke and reinstall, run link revoke per full pair, even for initial or post-revocation previews omitted from link status. Normal managed mode uninstall rotates the relation instance. Some 0.2.7.1 previews survived. Check independent profiles separately. Discard every old preview. Stop on doubt. Reinstall the same version in the same root, check the latest ledger and confirm only newly authorized pairs with fresh previews.
 4. Record operating environment, observed delivery, replies, manual steps and any unverified hosts. Synthetic tests cannot establish real delivery. Host identity, workspace authority and document access are independent. The transport does not grant permission.
 
 ## Development checks
 
-Use absolute paths for these optional, trusted developer fixtures. Set `HRELAY_TEST_014_ARCHIVE` to the 0.1.4.0 archive. Set `HRELAY_TEST_0261_DIR` and `HRELAY_TEST_0270_DIR` to the unpacked `harness-relay` directories for 0.2.6.1 (upgrade and refused rollback) and 0.2.7.0 (direct rollback) respectively. Missing fixtures skip the corresponding tests.
+Optional trusted fixtures use absolute paths. HRELAY_TEST_014_ARCHIVE is a 0.1.4.0 archive. HRELAY_TEST_0230_DIR, HRELAY_TEST_0261_DIR, HRELAY_TEST_0270_DIR, HRELAY_TEST_0271_DIR and HRELAY_TEST_0280_DIR point to matching unpacked harness-relay directories. Skips are not passes. See [offline checks](README.md#研发诊断与复验).
 
 `doctor` reports `checks.execution` and `status` reports `observation`, each with a source, target and Unix timestamp in seconds. Path writability describes the current process and location only. Turn permissions and per-command approvals remain unknown without reliable evidence. A Full access label, previous approval or successful query cannot authorize delivery. If the host blocks launch, the caller reports that event separately.
 

@@ -22,6 +22,9 @@ OLD = os.getenv("HRELAY_TEST_014_ARCHIVE")
 
 BASELINE = os.getenv("HRELAY_TEST_0261_DIR")
 DIRECT = os.getenv("HRELAY_TEST_0270_DIR")
+MODE_BASE = os.getenv("HRELAY_TEST_0271_DIR")
+LINK_SOURCE = os.getenv("HRELAY_TEST_0230_DIR")
+THREE = os.getenv("HRELAY_TEST_0280_DIR")
 
 
 class SetupTest(unittest.TestCase):
@@ -35,6 +38,9 @@ class SetupTest(unittest.TestCase):
         self.cli = self.root/"current/bin/hrelay"
 
     def cmd(self, *args, fail=False, pkg=PKG, exe=sys.executable):
+        if (args[0]=="install" and pkg==PKG and "--archive" not in args and
+                "--mode" not in args and not (self.root/"var/config.json").exists()):
+            args=(*args,"--mode","advanced")
         p=subprocess.run([exe,"-IB",str(pkg/"setup.py"),*map(str,args),
                           "--root",str(self.root),"--json"],env=self.env,
                          capture_output=True,text=True,timeout=12)
@@ -66,11 +72,11 @@ class SetupTest(unittest.TestCase):
         active = self.root/"current"
         for args in ((), ("--apply",)):
             error = self.cmd("rollback", *args, fail=True)["error"]
-            self.assertIn("direct compatible Link predecessor", error)
+            self.assertIn("rollback blocked", error)
             self.assertEqual(active.resolve().name, plan["target"])
 
     @unittest.skipUnless(DIRECT, "provide verified HRELAY_TEST_0270_DIR")
-    def test_direct_rollback_preserves_live_state(self):
+    def test_pre_mode_rollback_refusal_preserves_live_state(self):
         old = self.cmd("install","--host","ag","--host","codex","--apply",pkg=Path(DIRECT))
         self.assertEqual(old["version"], "0.2.7.0")
         before = old["target"]
@@ -87,19 +93,18 @@ class SetupTest(unittest.TestCase):
         for change, expected in (("pause","paused"),("revoke",None)):
             link(change,*ends)
             raw = db.read_bytes()
-            plan = self.cmd("rollback")
-            self.assertEqual(plan["target"],before)
-            self.assertEqual(active.resolve().name,upgrade["target"])
-            self.assertEqual(db.read_bytes(),raw)
-            self.assertEqual(self.cmd("rollback","--apply")["target"],before)
-            self.assertEqual(active.resolve().name,before)
-            self.assertEqual(db.read_bytes(),raw)
+            controls=(self.root/"var/relations.json").read_bytes()
+            for flags in ((),("--apply",)):
+                self.assertIn("rollback blocked",self.cmd("rollback",*flags,fail=True)["error"])
+                self.assertEqual(active.resolve().name,upgrade["target"])
+                self.assertEqual(db.read_bytes(),raw)
+                self.assertEqual((self.root/"var/relations.json").read_bytes(),controls)
+            self.assertTrue((self.root/"versions"/before).is_dir())
             self.assertEqual([x["state"] for x in link("status")],[expected] if expected else [])
-            self.cmd("rollback","--apply",fail=True)
             self.assertEqual(self.cmd("upgrade","--apply")["target"],upgrade["target"])
             self.assertEqual(db.read_bytes(),raw)
         self.assertNotEqual(link("enable",*ends)["confirm"],token)
-        self.cmd("rollback","--apply")
+        self.cmd("rollback","--apply",fail=True)
         self.cmd("uninstall","--apply")
         self.assertFalse(active.exists())
         self.assertTrue(db.exists())
@@ -115,6 +120,11 @@ class SetupTest(unittest.TestCase):
         db = self.root/"var/routes.sqlite3"
         subprocess.check_call([self.cli,"register","fixture"],env=dict(self.env,
             CODEX_THREAD_ID="11111111-1111-4111-a111-111111111111"), stdout=subprocess.DEVNULL)
+        # Alias registration is independent of the ledger in all modes.
+        self.assertFalse(db.exists())
+        with closing(sqlite3.connect(db)) as con:
+            con.execute("CREATE TABLE messages(mid PRIMARY KEY,src,dst,parent,state,ts)")
+        db.chmod(0o600)
         def refuse():
             saved = db.read_bytes()
             for args in ([],["--apply"]):
@@ -142,9 +152,9 @@ class SetupTest(unittest.TestCase):
         refuse()
         tmp.unlink()
         tmp.symlink_to("versions/"+prior["target"])
-        self.cmd("rollback","--apply")
-        self.assertEqual(active.resolve(),prev)
-        self.assertFalse(tmp.is_symlink())
+        refuse()
+        self.assertEqual(active.resolve().name,Path(cur).name)
+        self.assertTrue(tmp.is_symlink())
 
     @unittest.skipUnless(DIRECT, "provide verified HRELAY_TEST_0270_DIR")
     def test_rollback_never_silently_restores_a_peer(self):
@@ -171,9 +181,276 @@ class SetupTest(unittest.TestCase):
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE records SET state='accepted'")
         before=path.read_bytes()
-        self.cmd("rollback","--apply")
+        self.cmd("rollback","--apply",fail=True)
         self.cmd("upgrade","--apply")
         self.assertEqual(path.read_bytes(),before)
+
+    @unittest.skipUnless(MODE_BASE, "provide verified HRELAY_TEST_0271_DIR")
+    def test_modes_direct_upgrade_and_revocation(self):
+        self.check_migration(MODE_BASE,"0.2.7.1")
+
+    @unittest.skipUnless(LINK_SOURCE, "provide verified HRELAY_TEST_0230_DIR")
+    def test_public_direct(self):
+        self.check_migration(LINK_SOURCE,"0.2.3.0")
+
+    @unittest.skipUnless(LINK_SOURCE and MODE_BASE, "provide both public releases")
+    def test_public_chain(self):
+        self.check_migration(LINK_SOURCE,"0.2.3.0",True)
+
+    def check_migration(self,folder,version,via=False):
+        hosts=("--host","codex","--host","ag","--host","dsh")
+        old=self.cmd("install",*hosts,"--apply",pkg=Path(folder))
+        self.assertEqual(old["version"],version)
+        env=dict(self.env,CODEX_THREAD_ID="11111111-1111-4111-a111-111111111111")
+        cx="codex:"+env["CODEX_THREAD_ID"]
+        ag="ag:22222222-2222-4222-a222-222222222222"
+        other="ag:33333333-3333-4333-a333-333333333333"
+        def cli(*args,fail=False):
+            p=subprocess.run([self.cli,*args],capture_output=True,text=True,env=env,timeout=8)
+            self.assertEqual(p.returncode,int(fail),p.stderr)
+            return json.loads(p.stderr if fail else p.stdout)
+
+        def enable(peer):
+            cmd=("link","enable",cx,peer)
+            cli(*cmd,"--confirm",cli(*cmd)["confirm"])
+
+        var=self.root/"var"
+        ledger=var/"routes.sqlite3"
+        cfg=var/"config.json"
+        rel=var/"relations.json"
+        cli("register","author")
+        enable(ag)
+        enable(other)
+        cli("link","pause",cx,other)
+        before=cli("link","status")
+        preview=cli("link","enable",cx,other)
+        mid="a"*24
+        with closing(sqlite3.connect(ledger)) as db, db:
+            gen,rev=db.execute("SELECT generation,revision FROM links WHERE state='enabled'").fetchone()
+            db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)",(mid,ag,cx,None,"accepted",int(time.time())))
+            db.execute("INSERT INTO link_messages VALUES(?,?,?,NULL,1)",(mid,gen,rev))
+        original=cli("receipt",mid)
+        raw=ledger.read_bytes()
+        if via:
+            step=self.cmd("upgrade","--apply",pkg=Path(MODE_BASE))
+            self.assertEqual(step["version"],"0.2.7.1")
+            self.assertEqual(step["previous"],old["target"])
+            self.assertEqual(ledger.read_bytes(),raw)
+            self.assertEqual(cli("link","status"),before)
+            self.assertEqual(cli("receipt",mid),original)
+        plan=self.cmd("upgrade")
+        self.assertEqual(plan["default_mode"],"advanced")
+        self.assertFalse(rel.exists() or cfg.exists())
+        self.cmd("upgrade","--mode","lite","--apply",fail=True)
+        self.assertFalse(rel.exists() or cfg.exists())
+        self.assertEqual(ledger.read_bytes(),raw)
+        self.assertEqual(self.cmd("upgrade","--apply")["target"],plan["target"])
+        self.assertEqual(ledger.read_bytes(),raw)
+        self.assertEqual(cli("aliases"),{"codex:@author":cx})
+        self.assertEqual(cli("receipt",mid),original)
+        self.assertEqual(cli("link","status"),before)
+        self.assertEqual(cli("mode","show")["mode"],"advanced")
+        cli("link","enable",cx,other,"--confirm",preview["confirm"],fail=True)
+        self.assertEqual(json.loads(rel.read_bytes())["links"][" ".join(sorted([cx,ag]))],
+                         ["enabled",gen,rev])
+        cli("mode","set","lite")
+        self.assertEqual(cli("reply",mid,"check","--dry-run")["mode"],"advanced")
+        self.assertEqual(cli("receipt",mid),original)
+        cli("link","revoke",cx,ag)
+        cli("mode","default","standard")
+        saved=tuple(p.read_bytes() for p in (cfg,rel,ledger))
+        for args in [(),("--apply",)]:
+            self.assertIn("rollback blocked",self.cmd("rollback",*args,fail=True)["error"])
+            self.assertEqual((self.root/"current").resolve().name,plan["target"])
+            self.assertEqual(tuple(p.read_bytes() for p in (cfg,rel,ledger)),saved)
+        self.assertFalse(self.cmd("upgrade","--apply")["changes"])
+        self.assertEqual(tuple(p.read_bytes() for p in (cfg,rel,ledger)),saved)
+        self.assertEqual(cli("mode","show")["mode"],"lite")
+        self.assertEqual(cli("mode","clear")["mode"],"standard")
+        cli("reply",mid,"stale","--dry-run",fail=True)
+        enable(ag)
+        cli("reply",mid,"stale","--dry-run",fail=True)
+        self.assertEqual(cli("receipt",mid),original)
+        self.cmd("disable","--apply")
+        self.cmd("install","--apply")
+        self.assertEqual(cli("mode","show")["default"],"standard")
+        self.assertEqual(cli("receipt",mid),original)
+        self.assertTrue((self.root/"versions"/old["target"]).is_dir())
+        self.cmd("uninstall","--apply")
+        self.cmd("install",*hosts,"--apply")
+        self.assertEqual(cli("link","status"),[])
+        self.assertEqual(cli("aliases"),{"codex:@author":cx})
+        self.assertEqual(cli("receipt",mid),original)
+
+    def interrupt_upgrade(self):
+        from unittest.mock import patch
+        import importlib.util
+        spec=importlib.util.spec_from_file_location("setup_fixture",PKG/"setup.py")
+        setup=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        link=self.root/"current"
+        replace=os.replace
+        def interrupt(source,dest):
+            if Path(dest)==link:
+                raise OSError("simulated pre-activation interruption")
+            replace(source,dest)
+        args=type("Args",(),dict(operation="upgrade",apply=True,host=None,archive=None,
+                                 mode=None,root=str(self.root)))()
+        with patch.object(setup.os,"replace",interrupt):
+            with self.assertRaisesRegex(OSError,"interruption"):
+                setup.operate(args)
+
+    @unittest.skipUnless(MODE_BASE, "provide verified HRELAY_TEST_0271_DIR")
+    def test_interrupted_legacy_cutover(self):
+        old=self.cmd("install","--host","codex","--host","ag","--apply",pkg=Path(MODE_BASE))
+        link=self.root/"current"
+        ends=["codex:11111111-1111-4111-a111-111111111111",
+              "ag:22222222-2222-4222-a222-222222222222"]
+        def operate(*args):
+            return json.loads(subprocess.check_output([self.cli,"link",*args],env=self.env))
+        op=("enable",*ends)
+        operate(*op,"--confirm",operate(*op)["confirm"])
+        plan=self.cmd("upgrade")
+        self.interrupt_upgrade()
+        self.assertEqual(link.resolve().name,old["target"])
+        self.assertTrue((self.root/".switch").is_symlink())
+        if self._testMethodName=="test_interrupted_legacy_cutover_with_stop":
+            operate("revoke",*ends)
+            self.cmd("upgrade","--apply",fail=True)
+            self.assertEqual(link.resolve().name,old["target"])
+            self.assertEqual(operate("status"),[])
+        else:
+            self.assertEqual(self.cmd("upgrade","--apply")["target"],plan["target"])
+            self.assertFalse((self.root/".switch").exists())
+            self.assertEqual(operate("status")[0]["state"],"enabled")
+
+    @unittest.skipUnless(MODE_BASE, "provide verified HRELAY_TEST_0271_DIR")
+    def test_interrupted_legacy_cutover_with_stop(self):
+        self.test_interrupted_legacy_cutover()
+
+    @unittest.skipUnless(THREE, "provide verified HRELAY_TEST_0280_DIR")
+    def test_modes_patch(self):
+        old=self.cmd("install","--host","codex","--host","ag","--mode","standard",
+                     "--apply",pkg=Path(THREE))
+        self.assertEqual(old["version"],"0.2.8.0")
+        uid="11111111-1111-4111-a111-111111111111"
+        cx="codex:"+uid
+        a,b,c=["ag:"+str(i)+uid[1:] for i in (2,3,4)]
+        def cli(*args,fail=False):
+            p=subprocess.run([self.cli,*args],env=dict(self.env,CODEX_THREAD_ID=uid),
+                             text=True,capture_output=True,timeout=10)
+            self.assertEqual(p.returncode,int(fail),p.stderr)
+            return json.loads(p.stderr if fail else p.stdout)
+        v=self.root/"var"
+        cfg,rel,db=[v/n for n in ("config.json","relations.json","routes.sqlite3")]
+        cur=self.root/"current"
+        cli("register","author")
+        for peer in (a,b,c):
+            pair=("link","enable",cx,peer)
+            cli(*pair,"--confirm",cli(*pair)["confirm"])
+        cli("send",a,"schema","--dry-run")
+        cli("mode","set","lite")
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("INSERT INTO links VALUES(?,?,?,?,?)",(*sorted((cx,a)),"enabled","a"*32,"b"*32))
+        for path in (cfg,rel):
+            data=path.read_bytes()
+            path.unlink()
+            self.cmd("upgrade","--apply",fail=True)
+            self.assertFalse(path.exists())
+            path.write_bytes(b"{}")
+            path.chmod(0o600)
+            self.cmd("upgrade","--apply",fail=True)
+            self.assertEqual(path.read_bytes(),b"{}")
+            path.write_bytes(data)
+        self.cmd("upgrade","--mode","advanced","--apply",fail=True)
+        plan=self.cmd("upgrade")
+        cli("link","revoke",cx,a)
+        self.interrupt_upgrade()
+        self.assertEqual(cur.resolve().name,old["target"])
+        self.assertTrue((self.root/".switch").is_symlink())
+        cli("link","pause",cx,b)
+        mid="8"*24
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("INSERT INTO messages VALUES(?,?,?,?,?,?)",
+                        (mid,c,cx,None,"unknown",0))
+        self.assertIn("beyond retention",self.cmd("upgrade","--apply",fail=True)["error"])
+        self.assertEqual(cur.resolve().name,old["target"])
+        with closing(sqlite3.connect(db)) as con, con:
+            con.execute("UPDATE messages SET state='accepted',ts=? WHERE mid=?",(int(time.time()),mid))
+        def image():
+            return [p.read_bytes() for p in (cfg,rel,db)]
+        saved=image()
+        links=cli("link","status")
+        applied=self.cmd("upgrade","--apply")
+        self.assertEqual(applied["target"],plan["target"])
+        self.assertEqual(applied["default_mode"],"standard")
+        self.assertFalse((self.root/".switch").is_symlink())
+        self.assertEqual(image(),saved)
+        self.assertEqual(cli("mode","show")["mode"],"lite")
+        self.assertEqual(cli("aliases"),{"codex:@author":cx})
+        self.assertEqual(cli("link","status"),links)
+        self.assertEqual({r["pair"][0]:r["state"] for r in links},{b:"paused",c:"enabled"})
+        self.assertEqual(json.loads(rel.read_bytes())["links"][" ".join(sorted((cx,a)))][0],"revoked")
+        self.assertEqual(cli("receipt",mid)["state"],"accepted")
+        for flags in ((),("--apply",)):
+            self.assertIn("rollback blocked",self.cmd("rollback",*flags,fail=True)["error"])
+        self.assertFalse(self.cmd("upgrade","--apply")["changes"])
+        self.cmd("disable","--apply")
+        self.cmd("install","--apply")
+        self.assertEqual(cur.resolve().name,plan["target"])
+        self.assertEqual(image(),saved)
+
+    def test_uninstall_previews(self):
+        self.install("--host","ag")
+        a="codex:11111111-1111-4111-a111-111111111111"
+        def link(op,b,*args,fail=False):
+            p=subprocess.run([self.cli,"link",op,a,b,*args],env=self.env,
+                             text=True,capture_output=True,timeout=10)
+            self.assertEqual(p.returncode,int(fail),p.stderr)
+            return json.loads(p.stderr if fail else p.stdout)
+        first="ag:22222222-2222-4222-a222-222222222222"
+        stopped="ag:33333333-3333-4333-a333-333333333333"
+        link("revoke",stopped)
+        tokens={b:link("enable",b)["confirm"] for b in (first,stopped)}
+        f=self.root/"var/relations.json"
+        old=f.read_bytes()
+        self.cmd("uninstall")
+        self.assertEqual(f.read_bytes(),old)
+        self.cmd("uninstall","--apply")
+        self.assertNotEqual(json.loads(f.read_bytes())["instance"],json.loads(old)["instance"])
+        self.install("--host","ag")
+        for b,tok in tokens.items():
+            link("enable",b,"--confirm",tok,fail=True)
+            self.assertNotEqual(link("enable",b)["confirm"],tok)
+        self.assertEqual(json.loads(subprocess.check_output([self.cli,"link","status"],env=self.env)),[])
+
+    def test_install_requires_explicit_default(self):
+        for apply in ([],["--apply"]):
+            p=subprocess.run([sys.executable,"-IB",PKG/"setup.py","install","--host","ag",
+                              "--root",self.root,"--json",*apply],stdin=subprocess.DEVNULL,
+                              env=self.env,capture_output=True,text=True,timeout=8)
+            self.assertEqual(p.returncode,1)
+            result=json.loads(p.stdout)
+            self.assertEqual(result["code"],"MODE_REQUIRED")
+            for table,name in zip(result["tables"],("README.md","README.en.md"),strict=True):
+                self.assertIn(table,(PKG/name).read_text(encoding="utf-8"))
+                self.assertEqual(len(table.splitlines()),8)
+                self.assertIn("Advanced",table)
+            self.assertFalse(self.root.exists())
+        args=("install","--host","ag","--host","codex","--mode","lite")
+        plan=self.cmd(*args)
+        self.assertEqual(plan["default_mode"],"lite")
+        self.assertFalse(self.root.exists())
+        self.assertEqual(self.cmd(*args,"--apply")["target"],plan["target"])
+        self.assertFalse(self.cmd(*args,"--apply")["changes"])
+        var=self.root/"var"
+        self.assertEqual(json.loads((var/"config.json").read_bytes()),
+                         dict(schema=1,default="lite",sessions={}))
+        self.assertFalse((var/"routes.sqlite3").exists())
+        self.cmd("install","--mode","advanced","--apply",fail=True)
+        self.assertEqual(self.cmd("doctor")["checks"]["default_mode"],"lite")
+        self.assertEqual(self.cmd("install","--host","dsh","--apply")["default_mode"],"lite")
+        self.assertFalse(list(var.glob("*.sock")))
 
     def test_readonly(self):
         self.assertEqual(self.cmd("doctor")["checks"]["mcp"],"unbound")
@@ -204,10 +481,10 @@ class SetupTest(unittest.TestCase):
             reply=self.cmd("install","--host","codex","--apply",exe=exe)
         self.assertFalse(reply["changes"])
         self.assertIn(str(exe),self.cli.read_text())
-        self.assertEqual(subprocess.check_output([self.cli,"--version"],env=self.env,text=True).strip(),"0.2.7.1")
+        self.assertEqual(subprocess.check_output([self.cli,"--version"],env=self.env,text=True).strip(),"0.2.8.1")
         self.assertEqual((self.root/"current/skills/harness-relay/LICENSE").read_bytes(),
                          (PKG/"LICENSE").read_bytes())
-        self.assertFalse((self.root/"var").exists())
+        self.assertFalse((self.root/"var/routes.sqlite3").exists())
         self.assertFalse((self.root/"current/connect/sidecar.json").exists())
 
     def test_host_selection(self):
@@ -218,7 +495,7 @@ class SetupTest(unittest.TestCase):
             self.assertTrue((self.root/"current/connect"/file).is_file())
         self.assertFalse((self.home/".gemini").exists())
         self.assertEqual(self.cmd("doctor")["checks"]["ag_receiver"],"offline")
-        self.assertFalse((self.root/"var").exists())
+        self.assertFalse((self.root/"var/routes.sqlite3").exists())
 
     def test_restart_managed_receiver_offline_and_exclusive(self):
         """Use the real installed entry points with a local synthetic agentapi sink."""
@@ -274,10 +551,14 @@ with (Path.home()/'captured').open('a') as f:
         cli('register','lab',ag=True)
         opts=('link','enable','ag:@lab','codex:'+sender)
         cli(*opts,'--confirm',cli(*opts)['confirm'])
+        cli('send',peer,'fixture','--dry-run')
+        snapshot=json.loads((self.root/'var/relations.json').read_bytes())
+        active,gen,rev=snapshot['links'][' '.join(sorted((peer,'codex:'+sender)))]
+        self.assertEqual(active,'enabled')
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute('INSERT INTO messages VALUES (?,?,?,?,?,?)',
                          (mid,peer,'codex:'+sender,None,'accepted',int(time.time())))
-            conn.execute('INSERT INTO link_messages SELECT ?,generation,revision,NULL,1 FROM links',(mid,))
+            conn.execute('INSERT INTO link_messages VALUES(?,?,?,NULL,1)',(mid,gen,rev))
         original=cli('receipt',mid)
         aliases=cli('aliases')
         self.assertEqual(aliases,{'ag:@lab':peer})
@@ -312,7 +593,7 @@ with (Path.home()/'captured').open('a') as f:
     def test_legacy_receiver_and_redaction(self):
         self.install("--host","ag")
         state=self.root/"var"
-        state.mkdir(mode=0o700)
+        state.mkdir(mode=0o700,exist_ok=True)
         path=state/"ag.sock"
         with socket.socket(socket.AF_UNIX) as sock:
             sock.bind(str(path))
@@ -345,7 +626,7 @@ with (Path.home()/'captured').open('a') as f:
                 p.stdin.flush()
                 return json.loads(p.stdout.readline())["result"]
             got=rpc(1,'initialize',{'protocolVersion':'2025-11-25','clientInfo':{'name':'test','version':'1'},'capabilities':{}})
-            self.assertEqual(got["serverInfo"]["version"],"0.2.7.1")
+            self.assertEqual(got["serverInfo"]["version"],"0.2.8.1")
             p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             result=rpc(2,'tools/call',{'name':'whoami','arguments':{}})
             self.assertFalse(json.loads(result['content'][0]['text'])['verified'])
@@ -380,7 +661,7 @@ with (Path.home()/'captured').open('a') as f:
         changed=slot/"skills/harness-relay/README.md"
         extra.write_text("mine"); changed.write_text("personal")
         var=self.root/"var"
-        var.mkdir(mode=0o700)
+        var.mkdir(mode=0o700,exist_ok=True)
         saved=var/"routes.sqlite3";saved.write_bytes(b"do not open")
         self.cmd("install","--host","ag","--apply",fail=True)
         self.cmd("doctor",fail=True)
@@ -399,6 +680,10 @@ with (Path.home()/'captured').open('a') as f:
         env=dict(self.env,CODEX_THREAD_ID="1"*8+"-1111-1111-1111-"+"1"*12)
         subprocess.run([self.cli,"register","synthetic"],check=True,capture_output=True,env=env)
         db=self.root/"var/routes.sqlite3"
+        self.assertFalse(db.exists())
+        with closing(sqlite3.connect(db)) as con:
+            con.execute('CREATE TABLE evidence(x)')
+        db.chmod(0o600)
         before=db.read_bytes()
         self.assertFalse((self.home/".local/share/harness-relay").exists())
         self.cmd("uninstall","--apply")
@@ -511,10 +796,10 @@ with (Path.home()/'captured').open('a') as f:
         (self.root/".switch").symlink_to("versions/"+new)
         self.assertEqual(version(),"0.1.4.0")
         self.cmd("upgrade","--apply")
-        self.assertEqual(version(),"0.2.7.1")
+        self.assertEqual(version(),"0.2.8.1")
         self.assertFalse(self.cmd("upgrade","--apply")["changes"])
         self.assertIn("Link",self.cmd("rollback","--apply",fail=True)["error"])
-        self.assertEqual(version(),"0.2.7.1")
+        self.assertEqual(version(),"0.2.8.1")
         self.assertEqual(sentinel.read_bytes(),b"prior state")
         self.assertEqual(os.readlink(self.root/"current"),"versions/"+new)
         self.cmd("uninstall","--apply")

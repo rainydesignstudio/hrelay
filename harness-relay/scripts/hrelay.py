@@ -10,6 +10,8 @@ import dsh_inbox
 import dsh_wake
 import handoff
 import links
+import modes
+import relations
 
 import local_platform as local
 
@@ -120,7 +122,11 @@ def resolve(db,address,allowed=None):
     if allowed is not None:
         require(any(addr.startswith(host+':') for addr in allowed),'target unavailable')
     if key.startswith('@'):
-        r=db.execute('SELECT uid FROM aliases WHERE host=? AND key=?',(host,key[1:])).fetchone()
+        root=relations.directory(db)
+        if root:
+            r=(relations.resolve(relations.load(root),host+':'+key).split(':')[1],)
+        else:
+            r=db.execute('SELECT uid FROM aliases WHERE host=? AND key=?',(host,key[1:])).fetchone()
         require(r,'unregistered alias')
         key=r[0]
     if valid_for(host,key):
@@ -143,7 +149,7 @@ def alias_used(raw,dst):
 
 
 def send(db,src,dst,text,mid=None,parent=None,dry=False,authorize=None,transport=None,
-         *,handoff_data=None,binding=None,alias=None):
+         *,handoff_data=None,binding=None,alias=None,selected=None):
     if local.WINDOWS and 'dsh' in (src[0],dst[0]):
         require(transport is None and local.dsh_available() and {src[0],dst[0]}=={'ag','dsh'},
                 'Windows DSH requires the local AG and DSH CLI profile')
@@ -153,9 +159,14 @@ def send(db,src,dst,text,mid=None,parent=None,dry=False,authorize=None,transport
     if parent:
         own=db.execute("SELECT scope FROM message_scopes WHERE mid=?",(parent,)).fetchone()
         require((own[0] if own else None)==binding,'reply outside original scope')
+    profile=relations.directory(db)
+    fixed=links.original_mode(db,parent) if parent else (
+        modes.effective(profile,sender) if profile else 'advanced')
+    require(fixed in ('standard','advanced') and selected in (None,fixed), 'invalid durable mode')
+    require(binding is None or fixed=='advanced', 'MCP requires Advanced')
     meta=handoff.prepare(db,sender,target,parent,handoff_data,binding)
     packet=envelope(src,dst,mid,text,parent,meta)
-    result=dict(id=mid,sender=sender,target=target,reply_to=parent)
+    result=dict(id=mid,sender=sender,target=target,reply_to=parent,mode=fixed)
     if meta is not None:result['handoff']=meta
     amends=(meta or {}).get('amends')
     gate=links.ticket(db,sender,target,parent,alias,amends)
@@ -183,7 +194,7 @@ def send(db,src,dst,text,mid=None,parent=None,dry=False,authorize=None,transport
             if scope is not None:
                 db.execute('INSERT INTO message_scopes(mid,scope) VALUES(?,?)',(mid,scope))
             handoff.save(db,mid,meta)
-            links.bind(db,mid,sender,target,parent,alias,gate,amends)
+            links.bind(db,mid,sender,target,parent,alias,gate,amends,mode=fixed)
         state='unknown'
         try:
             if transport:
@@ -229,6 +240,9 @@ def receipt(db,mid,record=None,scope=None,*,viewer=None,since=0,reply_id=None):
     rec['id']=mid
     # Plain legacy ledgers predate the optional metadata tables.
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'message_modes' in tables:
+        row=db.execute('SELECT mode FROM message_modes WHERE mid=?',(mid,)).fetchone()
+        if row:rec['mode']=row[0]
     meta=handoff.fetch(db,mid) if 'handoffs' in tables else None
     if 'handoffs' in tables and 'message_scopes' not in tables:
         raise RelayError('incomplete route schema', code='STORE_INVALID')
@@ -329,6 +343,9 @@ def main():
     ap.add_argument('--state-dir',help='isolated DSH wake profile, including its own Link and ledger')
     subs=ap.add_subparsers(dest='mode',required=True)
     ap.epilog='Optional separate two-device profile: hrelay peer --help'
+    mode=subs.add_parser('mode',help='Show or change defaults for new requests only')
+    mode.add_argument('action',choices=('show','list','set','clear','default'))
+    mode.add_argument('choice',nargs='?',choices=modes.CHOICES)
     check=subs.add_parser('check-scope', help='compare an untrusted JSON description on stdin; no delivery')
     check.add_argument('--json', action='store_true', help='emit a machine-readable comparison')
     link=subs.add_parser('link',help='Manage a local pair. Archived targets may wake and use quota.')
@@ -354,6 +371,8 @@ def main():
         p.add_argument('text',nargs='?',default='',help='use - to read from stdin')
         p.add_argument('--handoff',type=handoff.parse,help='optional handoff metadata as JSON')
         p.add_argument('--dry-run',action='store_true')
+        if op=='reply':
+            p.add_argument('--reply-ref',help='required with the original Lite ID')
         if op=='send':
             p.add_argument('--wake-if-idle',action='store_true',help='request a scoped DSH Desktop wake')
             p.add_argument('--workspace',help='exact DSH workspace name')
@@ -368,6 +387,9 @@ def main():
 
 
 def execute(a):
+    if a.mode=='mode':
+        require(not a.state_dir,'mode applies to the installation, not a wake directory')
+        return modes.command(a, STATE, current)
     if local.WINDOWS:
         require(not getattr(a,'state_dir',None) and not getattr(a,'wake_if_idle',False)
                 and not (a.mode in ('find','list') and a.workspace is not None),
@@ -382,9 +404,19 @@ def execute(a):
         print(json.dumps(report, ensure_ascii=False) if a.json else scope_check.render(report))
         # A successful comparison is never an execution grant, including in shell chains.
         raise SystemExit(3)
+    if a.state_dir and relations.selected(dsh_wake.directory(a.state_dir)):
+        root=Path(a.state_dir)
+        if a.mode=='aliases':
+            return {k:k.split(':')[0]+':'+v for k,v in sorted(relations.load(root)['aliases'].items())}
+        require(a.mode=='receipt' or (a.mode=='link' and a.action=='status'),
+                'keep the wake profile separate from an installation')
+    controls=not a.state_dir and relations.selected(STATE)
     if a.mode=='link':
+        if a.action=='enable' and not a.state_dir:
+            modes.load(STATE)
         if a.action=='status':
             require(not a.pair and not a.confirm,'link status takes no operands')
+            if controls:return links.status(STATE)
             try:
                 with closing(reader(a.state_dir)) as db:
                     return links.status(db)
@@ -392,7 +424,7 @@ def execute(a):
                 if e.code=='STORE_MISSING':return []
                 raise
         require(len(a.pair)==2,'specify exactly two complete addresses or registered aliases')
-        with closing(connect(a.state_dir)) as db:
+        with (nullcontext(STATE) if controls else closing(connect(a.state_dir))) as db:
             preview=links.transition(db,a.action,a.pair,a.confirm)
             if 'confirm' in preview and sys.stdin.isatty() and sys.stderr.isatty():
                 print(preview['warning'], ' ↔ '.join(preview['pair']),file=sys.stderr)
@@ -400,9 +432,25 @@ def execute(a):
                 if sys.stdin.readline().strip().lower() in ('yes','y'):
                     return links.transition(db,a.action,a.pair,preview['confirm'])
             return preview
+    selected=None
+    if a.mode=='receipt' and a.id.startswith('lite.'):
+        raise RelayError('no durable Lite history',code='LITE_UNAVAILABLE')
+    if a.mode in ('reply','send'):
+        import lite
+        if a.mode=='reply' and (a.target.startswith(lite.PREFIX) or a.reply_ref is not None):
+            return lite.request(a,':'.join(current()))
+        if a.mode=='send' and not a.wake_if_idle and not a.state_dir:
+            src=current()
+            selected=modes.effective(STATE,':'.join(src))
+            if selected=='lite':
+                dst=resolve(STATE,a.target)
+                return lite.request(a,':'.join(src),':'.join(dst),alias_used(a.target,dst))
+        if a.id and a.id.startswith(lite.PREFIX):
+            lite.failure("Lite ID outside original request")
     wake=getattr(a,'wake_if_idle',False)
     discover=a.mode in ('find','list') and a.workspace is not None
     if wake or discover:
+        modes.advanced(STATE,':'.join(current()))
         require(not wake or a.handoff is None,'legacy wake grant only covers text, use an authorized session adapter')
         root=dsh_wake.directory(a.state_dir)
         if discover:
@@ -429,9 +477,25 @@ def execute(a):
                     observation=dict(source='local_status', observed_at=int(time.time()),
                                      target='relay_endpoints', command_approval='unknown', turn_permissions='unknown'))
     if a.mode=='whoami':return dict(address=':'.join(current()))
+    if a.mode=='register' and not a.state_dir:
+        modes.load(STATE)
+    if controls and a.mode in ('register','unregister'):
+        return relations.register(STATE,current(),a.alias,a.mode=='unregister')
+    if not a.state_dir and a.mode=='resolve':
+        if controls or not a.target.split(':')[-1].startswith('@'):
+            return dict(address=':'.join(resolve(STATE,a.target)))
+        with closing(reader()) as db:
+            return dict(address=':'.join(resolve(db,a.target)))
+    if controls and a.mode=='aliases':
+        return {k:k.split(':')[0]+':'+v for k,v in sorted(relations.load(STATE)['aliases'].items())}
     if a.mode in ('find','list'):
         require(len(a.query)<=256,'query too long')
         if a.host in ('dsh','ag'):
+            if controls:
+                return [dict(address=a.host+':'+uid,alias=key)
+                        for key,uid in sorted(relations.load(STATE)['aliases'].items())
+                        if key.startswith(a.host+':@') and
+                        (a.query.casefold() in key.split(':@')[1].casefold() or a.query==uid)]
             try:
                 with closing(reader()) as d:
                     return [{'address':a.host+':'+uid,'alias':a.host+':@'+key}
@@ -446,6 +510,14 @@ def execute(a):
             if a.mode=='receipt':
                 return receipt(db,a.id,since=cutoff(),reply_id=a.reply_id)
             return {h+':@'+k:h+':'+u for h,k,u in db.execute('SELECT host,key,uid FROM aliases ORDER BY host,key')}
+    if a.mode=='reply':
+        require(MID.fullmatch(a.target),'expected original message ID')
+        modes.load(STATE)
+        with closing(reader(a.state_dir)) as history:
+            message(history,a.target,cutoff())
+    if a.mode=='receive':
+        require(modes.effective(STATE,':'.join(current()))!='lite',
+                'DSH one-shot requires Standard or Advanced')
     db=connect(a.state_dir)
     if a.mode=='resolve':return dict(address=':'.join(resolve(db,a.target)))
     src=current()
@@ -482,9 +554,12 @@ def execute(a):
         text=sys.stdin.read(16385)
         if at_start!=links.ticket(db,':'.join(src),':'.join(dst),parent,alias):
             raise RelayError('Link changed while reading stdin',code='LINK_CHANGED')
-    return send(db,src,dst,text,a.id,parent,a.dry_run,handoff_data=a.handoff,alias=alias)
+    return send(db,src,dst,text,a.id,parent,a.dry_run,handoff_data=a.handoff,alias=alias,selected=selected)
 
 NEXT = {
+    'MODE_INVALID': 'review_mode_config',
+    'LITE_UNAVAILABLE': 'check_original_no_fallback',
+    'LITE_UNCERTAIN': 'do_not_resend',
     'LINK_REQUIRED': 'review_link',
     'LINK_PAUSED': 'review_link',
     'LINK_CHANGED': 'review_original_pair',
@@ -522,9 +597,11 @@ def feedback(exc):
         code, reason = 'STORE_INVALID', 'invalid metadata'
     else:
         reason = 'operation failed'
-    fields = dict(error=reason, code=code, next=NEXT[code])
+    fields = dict(error=reason, code=code, next=NEXT.get(code,"review_request"))
     if getattr(exc, 'mid', None):
         fields['id'] = exc.mid
+        if str(exc.mid).startswith('lite.'):
+            fields['next']='do_not_resend'
     return fields
 
 

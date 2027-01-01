@@ -9,6 +9,17 @@ description: "Messaging only between different hosts (Codex, Antigravity, DSH De
 
 发送前确认有权向目标宿主、模型及处理链披露材料。受限内容在安装、发现或转交前先核可见范围，范围未明就暂停该部分。hrelay 不代行许可判断。
 
+## 首次安装 / First install
+
+未选档时，在会话原样展示随包指南的三档表，紧接着询问默认模式。仅明确选择才继续。已选不重复问。升级保留已有能力，换档不自动接线、授权或清账。
+If no mode was chosen, show the guide’s mode table and ask for a default immediately. Wait for an explicit choice. Preserve existing capabilities on upgrade.
+
+先看原信封。Lite 仅支持本机 Codex ↔ AG。获准回信时用 `hrelay reply MID "答复" --reply-ref REF`，MID 和 REF 取原件 id 与 reply_ref，不改地址。最多回一次，最长 48 小时，接收器重启或 Link 变化即失效。Lite 不支持查历史、交接、补投或换号重发。下文普通按号回信、预留十六进制编号、查账与交接限持久消息。DSH 单收须 Standard 或 Advanced。MCP、空建、唤醒和跨设备仅 Advanced，仍须独立授权。
+
+Use `hrelay mode show` for the effective sender mode. Replies follow the original. A Lite reply requires both the original ID and reply_ref, once within 48 hours at most. Never resend after uncertainty. Durable history and handoff require Standard or Advanced. See [mode selection](README.en.md#choose-a-default-mode).
+
+派前核回报对象、权限及次数。Lite 确认收件即用完唯一回信。普通消息按一次回复安排，分阶段交付须先核通路。Check recipients, permissions and report count first. A Lite acknowledgment consumes the only reply. Verify staged reporting before dispatch.
+
 ## 同宿主委派 / Native handoff
 
 只在有需要时看[原生接续](README.md#同宿主的原生委派可选)。只认获准源的新正式助手委派。原号不明先核，实收停催，交卷待验。同宿主不调用 hrelay 传话。
@@ -80,7 +91,7 @@ rtk proxy "$H" resolve 'codex:@editor'
 
 - Codex 可按精确标题或 UUID 寻址。AG 只用完整 ID 或已登记别名，find ag 只列本地别名。find 只作检索，不自动选同名最近一条。Codex 标题来自本机 session_index.jsonl，可能过期或已归档。保留互发时省略宿主前缀的旧规则，三端协作请统一显式写前缀。
 - DSH 首次绑定或身份变化时核会话及工作区。发往 DSH 用 dsh:session-UUID 或 dsh:@别名。find dsh 只列已登记别名，resolve 不能证明对方在等。DSH 发信写明 ag: 或 codex:。
-- Link 已启用、目标稳定且授权明确可直发。要预演才加 --dry-run。预演不占号、不查重、不锁别名。需恢复时预先保留不同的 24 位小写十六进制消息号和回信号，实发显式带 --id。同号不核正文，改文另核。
+- Link 已启用、目标稳定且授权明确可直发。要预演才加 --dry-run。Lite 发信预演会在内存预留编号，实发沿用原文、目标及 --id。Standard 与 Advanced 预演不占号、不查重、不锁别名。需恢复时预先保留不同的 24 位小写十六进制消息号和回信号，实发显式带 --id。同号不核正文，改文另核。
 
 ## 授权的空闲唤醒（Codex 到 DSH Desktop）
 
@@ -111,7 +122,7 @@ rtk proxy "$H" receive --from 'codex:@editor' --timeout 180
 以下为实发。H 取既有入口，TARGET 用核准的完整地址。仅在身份、目标、内容、权限及去重均已核清时，按角色选用。
 
 - 发起方发送一次 `rtk proxy "$H" send "$TARGET" "$NOTE"`。
-- 原收件方以原信封 id 为 MID，获准且未回过才用 `rtk proxy "$H" reply "$MID" "$ACK"`。
+- Lite 用上文的 --reply-ref。Standard 和 Advanced 原收件方以原信封 id 为 MID，获准且未回过才用 `rtk proxy "$H" reply "$MID" "$ACK"`。
 
 正文参数为 - 时读标准输入，最多 16384 字节。长文只传获准引用，勿把正文拼成 shell 代码。
 
@@ -134,4 +145,4 @@ Windows x64 候选用匹配版本的 python -IB setup.py run --root ROOT -- cli 
 
 For approved Mac Codex and Windows AG only. Check the two local approvals and exact peer plans. Use peer receipt and peer check with the original ID. No fallback or replay. Track local stop, peer confirmation and in-flight work separately.
 
-普通通信限同一受信任本机账号。会话 ID 是路由声明，不是身份凭据。通信经本机 IPC 和宿主入口进行，默认不监听网络。托管安装的 ROOT/var/ 存别名、Link 状态及 30 天投递元数据，查询过滤过期记录，后续可写连接清理，不存消息正文。宿主本身仍然会按其会话和隐私策略记录与处理内容。
+普通通信限同一受信任本机账号。会话 ID 是路由声明，不是身份凭据。通信经本机 IPC 和宿主入口进行，默认不监听网络。托管安装的 ROOT/var/ 存别名与 Link，Standard 和 Advanced 另存 30 天投递元数据，查询过滤过期记录，后续可写连接清理，不存消息正文。宿主本身仍然会按其会话和隐私策略记录与处理内容。

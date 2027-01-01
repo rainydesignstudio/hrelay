@@ -73,6 +73,7 @@ function claimLink(dir, g, target) {
     const update=db.prepare(
       "UPDATE link_messages SET claimed=1 WHERE mid=? AND claimed=0 AND EXISTS ("+
       "SELECT 1 FROM messages m JOIN links l ON l.a=m.src AND l.b=m.dst "+
+      "JOIN message_modes md ON md.mid=m.mid AND md.mode='advanced' "+
       "WHERE m.mid=link_messages.mid AND m.src=? AND m.dst=? AND m.parent IS NULL AND m.state='pending' "+
       "AND l.state='enabled' AND l.generation=link_messages.generation AND l.revision=link_messages.revision "+
       "AND (link_messages.alias IS NULL OR EXISTS(SELECT 1 FROM aliases a WHERE "+

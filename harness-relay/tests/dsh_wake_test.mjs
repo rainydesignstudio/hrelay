@@ -133,8 +133,9 @@ function pending(f) {
   db.exec(`CREATE TABLE links(a,b,state,generation,revision);
            CREATE TABLE messages(mid,src,dst,parent,state);
            CREATE TABLE link_messages(mid,generation,revision,alias,claimed);
-           CREATE TABLE aliases(host,key,uid)`)
+           CREATE TABLE message_modes(mid,mode); CREATE TABLE aliases(host,key,uid)`)
   db.prepare("INSERT INTO links VALUES(?,?,'enabled','g','v')").run(scope.sender,target)
+  db.prepare("INSERT INTO message_modes VALUES(?,'advanced')").run(id)
   db.prepare("INSERT INTO messages VALUES(?,?,?,NULL,'pending')").run(id,scope.sender,target)
   db.prepare("INSERT INTO link_messages VALUES(?,'g','v',NULL,0)").run(id)
   db.close()
@@ -179,12 +180,17 @@ test('CLI / plugin socket through scoped discovery, preview, delivery, receipt, 
     assert.equal(exit===0,success,result)
     return JSON.parse(result)
   }
+  const normal=path.join(f.dir,'.local/share/harness-relay')
+  fs.mkdirSync(normal,{recursive:true,mode:0o700})
+  const cfg=path.join(normal,'config.json')
+  fs.writeFileSync(cfg,JSON.stringify({schema:1,default:'standard',sessions:{}}),{mode:0o600})
+  await run(['find','dsh','tester','--workspace','lab'],false,false)
+  fs.writeFileSync(cfg,JSON.stringify({schema:1,default:'advanced',sessions:{}}))
   const found=await run(['find','dsh','tester','--workspace','lab'])
   assert.equal(found[0].target,target)
   const command=['send',target,text,'--wake-if-idle','--workspace','lab','--id',id]
-  const normal=path.join(f.dir,'.local/share/harness-relay')
   assert.match((await run(command,false,false,normal)).error,/separate/)
-  assert(!fs.existsSync(normal))
+  assert(!fs.existsSync(path.join(normal,'routes.sqlite3')))
   assert.match((await run(['send',target,text,'--workspace','lab'],false,false)).error,/requires/)
   assert.match((await run(['send',target,text,'--wake-if-idle'],false,false)).error,/workspace/)
   assert.match((await run([...command,'--id','f'.repeat(24)],false,false)).error,/outside scope/)

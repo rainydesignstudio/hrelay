@@ -67,6 +67,8 @@ def submit(connect, root, info, text, mid, dry, alias=None):
             grant.get('digest') == hashlib.sha256(text.encode()).hexdigest(),
             'message content outside scope')
     sender, target = info['sender'], info['target']
+    import modes
+    modes.advanced(STATE,sender)
     db = connect(root)
     gate=links.ticket(db,sender,target,alias=alias)
     if dry:
@@ -80,6 +82,7 @@ def submit(connect, root, info, text, mid, dry, alias=None):
         raise RelayError('duplicate id; not sent; check receipt', code='DUPLICATE_ID', mid=mid)
     state = 'unknown'
     try:
+        modes.advanced(STATE,sender)
         links.claim(db,mid,sender,target,None,check_only=True)
         a = call(root, dict(op='link-wake', id=mid, sender=sender, target=target,
                             workspace=info['workspace'], text=text))

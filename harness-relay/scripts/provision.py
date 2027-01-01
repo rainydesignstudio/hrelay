@@ -43,6 +43,8 @@ def create(db, authority, request, ctx, args):
                 return out(*old)
     try:
         require(authority.check(request,'return' if dry else 'create')==ctx,'revoked')
+        import modes, relay_core
+        modes.advanced(relay_core.STATE,ctx.sender)
         answer=authority.invoke(request)
         uid=answer.get('id')
         state=answer.get('state')

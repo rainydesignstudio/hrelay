@@ -62,6 +62,8 @@ class LocalTest(unittest.TestCase):
         return json.loads(p.stdout or p.stderr)
 
     def setup(self, *args, fail=False):
+        if args[0]=="install" and "--mode" not in args:
+            args=(*args,"--mode","standard")
         return self.call([*self.py, PKG/"setup.py", *args, "--root", self.root, "--json"], fail)
 
     def invoke(self, actor, *args):
@@ -323,9 +325,14 @@ class LocalTest(unittest.TestCase):
         from contextlib import closing
         self.install()
         self.cli("register", "portable")
+        self.assertEqual(self.cli("aliases"),{"codex:@portable":CX})
+        self.assertFalse((self.root/"var/routes.sqlite3").exists())
+        preview=self.cli("link","enable",CX,AG)
+        self.cli("link","enable",CX,AG,"--confirm",preview["confirm"])
+        self.cli("send",AG,"probe","--dry-run")
         with patch.object(links.sqlite3, "connect", wraps=sqlite3.connect) as connect:
             with closing(links.existing(self.root/"var")) as db:
-                self.assertEqual(db.execute("SELECT count(*) FROM aliases").fetchone()[0],1)
+                self.assertEqual(db.execute("SELECT count(*) FROM aliases").fetchone()[0],0)
             self.assertTrue(connect.call_args.kwargs["uri"])
         self.setup("uninstall","--apply")
 

@@ -26,8 +26,6 @@ def main():
         rec = json.loads((slot/"receipt.json").read_bytes())
         if rec["root"] != str(root):
             sys.exit("hrelay: wrong profile")
-        if os.name == "nt":
-            local.SELECTED_HOSTS = frozenset(rec["hosts"])
         endpoint = sys.argv.pop(1)
         if endpoint == "cli" and sys.argv[1:] == ["--version"]:
             print(rec["version"])
@@ -38,6 +36,7 @@ def main():
         folder = slot/"skills/harness-relay/scripts"
         sys.path.insert(0, str(folder))
         import relay_core
+        relay_core.local.SELECTED_HOSTS = frozenset(rec["hosts"])
         # Profile data stays separate from host discovery and the actual user's HOME.
         relay_core.STATE = root/"var"
         relay_core.SOCK = relay_core.STATE/"ag.sock"

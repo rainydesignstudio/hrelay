@@ -397,14 +397,18 @@ def parser():
 def cli(args, caller):
     a=parser().parse_args(args)
     op=a.command
+    import modes
     if op=="init":
         role,uid=caller()
         require((sys.platform=="darwin" and role=="codex") or (local.WINDOWS and role=="ag"),
                 "expected an authorized Mac Codex or Windows Antigravity terminal")
+        modes.advanced(core.STATE,role+":"+uid)
         core.private()
         return Pair(core.STATE/"peer",True).identity(role,role+":"+uid,Path.cwd(),a.ip,a.openssl)
     core.private(create=False)
     pair=Pair(core.STATE/"peer")
+    if op in ("offer","plan","enable","serve","connect"):
+        modes.advanced(core.STATE,pair.offer()["address"])
     if op in ("status","offer"):
         return getattr(pair,op)()
     if op in ("pause","revoke"):
@@ -421,6 +425,7 @@ def cli(args, caller):
             "wrong seat or workspace")
     if op=="receipt":
         return pair.receipt(a.id)
+    modes.advanced(core.STATE,offer["address"])
     info=pair.active()
     key=digest(info["plan"])
     req=dict(op=op,id=a.id,binding=key)

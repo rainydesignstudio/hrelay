@@ -16,7 +16,7 @@ import sys
 import tarfile
 import time
 
-VERSION = "0.2.7.1"
+VERSION = "0.2.8.1"
 LICENSE_SHA = "4123a8a01606e7284ab7e4edd83e2721c4a24cc5947323e40f4b5d1f50a2b3e7"
 LEGACY = "0.1.4.0"
 LINK_BASE = "0.2.3.0"
@@ -27,13 +27,19 @@ SUM = "SHA256SUMS.txt"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE / "scripts"))
 import local_platform as local
+import modes
+import relations
+from relay_core import RelayError
 
 HOSTS = ("codex", "ag", "dsh")
-PREDECESSOR = "0.2.7.0"
+FIRST_MODES = "0.2.8.0"
+MODE_VERSIONS = (FIRST_MODES, VERSION)
 KNOWN_MANIFESTS = {
     LINK_BASE: LINK_BASE_SUM,
     "0.2.6.1": "1104e0c95dee8787a77cfffd456c0c13833535b6bed780f16139eb4388ddf179",
-    PREDECESSOR: "f4ce868012783cea0c28ef175c5104a8393ebeb52ea456d9079d012183bd7cd9",
+    "0.2.7.1": "b0e80c2d3cd3df9c11f5b1ab41bd75afe2ec8be4fbc3ad2f5c2d68b731227279",
+    FIRST_MODES: "cc8be25602a7252ec688ce9766d203654bb0a170f25fb3da2f7b0e2a23ebf814",
+    "0.2.7.0": "f4ce868012783cea0c28ef175c5104a8393ebeb52ea456d9079d012183bd7cd9",
     "0.2.6.0": "e1c7b870a01e2ca3c3fb441d955fbaf686bb24a894e66b6c99fbb8b5722c9b78",
     "0.2.5.0": "ee1da6008ea147c53d370e87f780127b7bd5c3b3a1489f3b1e091c686e041bbe",
     "0.2.4.0": "3ac5cd181787f18af9c96fe9a495286bc4bcab797846e835cb6604fa4948bdc0",
@@ -54,7 +60,9 @@ INVENTORIES = {LINK_BASE: CLASSIC_FILES, "0.2.4.0": CLASSIC_FILES, "0.2.5.0": FI
 FILES.update({"scripts/pairing.py", "scripts/peer_wire.py", "tests/pair_test.py"})
 INVENTORIES.update({v: FILES.copy() for v in ("0.2.6.0", "0.2.6.1")})
 FILES.add("tests/native_test.py")
-INVENTORIES[PREDECESSOR] = FILES.copy()
+INVENTORIES.update({v: FILES.copy() for v in ("0.2.7.0", "0.2.7.1")})
+FILES.update({"scripts/modes.py", "scripts/relations.py", "scripts/lite.py", "tests/modes_test.py"})
+INVENTORIES[FIRST_MODES] = FILES.copy()
 EXEC = {"scripts/hrelay.py", "scripts/hrelay_mcp.py"}
 SKILL = "skills/harness-relay/"
 RECEIPT = "receipt.json"
@@ -389,7 +397,7 @@ directory_lock = local.lock
 
 def links_for(hosts):
     steps = ["Use current/bin/hrelay and current/skills/harness-relay. "
-             "Merge only the new MCP entry from current/connect/mcp.json after approval. "
+             "Advanced only: merge only the new MCP entry from current/connect/mcp.json after approval. "
              "Plain stdio supports diagnostics; a trusted host must bind each call."]
     if "codex" in hosts:
         steps.append("Codex: check CLI queue support and use the original approved thread.")
@@ -397,9 +405,9 @@ def links_for(hosts):
         steps.append("AG: register current/connect/sidecar.json under a free automation name. "
                      "Start it in Antigravity, then run doctor again.")
     if "dsh" in hosts and local.WINDOWS:
-        steps.append("DSH: run receive --from ag:ID in the original DSH shell. No wake plugin.")
+        steps.append("DSH: in Standard or Advanced, run receive --from ag:ID in the original DSH shell. No wake plugin.")
     elif "dsh" in hosts:
-        steps.append("DSH: ordinary receive is one-shot. Wake needs an approved adapter "
+        steps.append("DSH: one-shot receive requires Standard or Advanced. Wake needs Advanced, an approved adapter "
                      "and a separate grant; see current/connect/dsh.json and README.")
     if local.WINDOWS:
         steps[0] = ("Keep the matching unpacked installer. Use python -IB setup.py run "
@@ -456,6 +464,12 @@ def doctor(root, state, key, selected):
         warnings.append("Disabled. Use install with the same package to enable again.")
     if rec and not os.access(rec["python"], os.X_OK):
         warnings.append("Missing installed interpreter. Restore it or reinstall using a supported Python.")
+    if rec.get("version") in MODE_VERSIONS:
+        try:
+            checks["default_mode"] = modes.load(root/"var")["default"]
+            relations.load(root/"var")
+        except RelayError:
+            warnings.append("Mode or relation profile unavailable. Preserve the latest controls.")
     parent = next(p for p in (root, *root.parents) if p.exists())
     checks["target_writable"] = parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
     # A local access check cannot predict the host's decision on a later command.
@@ -593,6 +607,86 @@ def check_peer_retired(root):
               "unsettled peer delivery; reconcile the original IDs")
 
 
+def choose_default(args):
+    if args.mode:
+        return args.mode
+    tables = []
+    for name, marker in (("README.md", "| 功能 | Lite |"), ("README.en.md", "| Feature | Lite |")):
+        guide = (HERE/name).read_text(encoding="utf-8")
+        start = guide.index(marker)
+        tables.append(guide[start:guide.index("\n\n", start)])
+    question = ("本次包含全部三档。希望默认使用哪一档？ / All modes are included. "
+                "Which default should this installation use? [lite/standard/advanced]")
+    if args.json or not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise ChoiceRequired(tables, question)
+    print(*tables, question, sep="\n\n", file=sys.stderr, flush=True)
+    answer = sys.stdin.readline().strip().lower()
+    check(answer in modes.CHOICES, "choose --mode lite, standard or advanced")
+    args.mode = answer
+    return answer
+
+
+class ChoiceRequired(Problem):
+    def __init__(self, tables, question):
+        self.tables = tables
+        super().__init__(question)
+
+
+def old_controls(var, prior):
+    path = var / "routes.sqlite3"
+    if not present(path):
+        return relations.empty()
+    check(local.owned(path, stat.S_ISREG) and path.stat().st_nlink == 1, "unsafe old ledger")
+    with path.open("rb") as f:
+        if f.read(16) != b"SQLite format 3\0" and prior["version"] not in KNOWN_MANIFESTS:
+            return relations.empty()  # historical fixture has no Link grants
+    with contextlib.closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        return relations.snapshot(db)
+
+
+def preferences(args, root, prior, switching, apply=False):
+    """Under the maintenance lock on apply. No ledger writes or inferred grants."""
+    var = root / "var"
+    cfg, rel = var / modes.CONFIG, var / relations.FILE
+    existing = bool(prior and prior["version"] in MODE_VERSIONS)
+    upgrade = bool(prior and not existing)
+    if existing or (not prior and present(cfg) and present(rel)):
+        data = modes.load(var)
+        controls = relations.load(var)
+        if not prior:
+            check(all(x[0]=="revoked" for x in controls["links"].values()),
+                  "detached active Links; review the installation")
+        check(not args.mode or args.mode == data["default"], "installed mode differs; use mode default")
+        return data["default"]
+    if upgrade:
+        check(not args.mode or args.mode=="advanced", "upgrade preserves capability; change modes afterwards")
+        default = "advanced"
+    else:
+        default = choose_default(args)
+        check(not present(var/"routes.sqlite3"), "unowned ledger; preserve and inspect before installing")
+    check(switching or not (present(cfg) or present(rel)), "unrecognized or incomplete profile")
+    data = dict(schema=1, default=default, sessions={})
+    controls = old_controls(var, prior) if upgrade else relations.empty()
+    if present(cfg):
+        check(modes.load(var)==data, "interrupted installation: repeat the same mode")
+    present_before = present(rel)
+    if present_before:
+        old = relations.load(var)
+        check(present(cfg) and old == dict(controls, instance=old["instance"]),
+              "relations changed during switch; reconcile before activation")
+    if apply:
+        with modes.locked(var,create=True):
+            if not present(cfg):
+                modes.replace(cfg, data)
+            if not present(rel):
+                relations.save(var, controls)
+            check(modes.load(var)==data and relations.load(var)==(old if present_before else controls),
+                  "mode initialization failed")
+    return default
+
+
 def transition(args, root, state, key, package, apply):
     op = args.operation
     result = {"apply": apply, "changes": [], "kept": [], "previous": key,
@@ -609,7 +703,12 @@ def transition(args, root, state, key, package, apply):
         result["kept"] = [str(f.relative_to(root)) for f in keep]
         if present(root/"var"):
             result["kept"].append("var/")
-        if retire_links(root, apply):
+        var = root/"var"
+        controlled = present(var/relations.FILE) or present(var/modes.CONFIG)
+        if key and load_slot(root,key)["version"] in MODE_VERSIONS:
+            check(controlled, "control data missing; preserve the installation")
+        retired = relations.retire(var,apply) if controlled and state else False
+        if retire_links(root, apply) or retired:
             changes.append("revoke remaining Links; keep aliases and history")
         if state:
             changes.append("detach " + state)
@@ -636,29 +735,22 @@ def transition(args, root, state, key, package, apply):
         return result
     if op == "rollback":
         check(state == "current" and prior.get("previous"), "no active rollback target")
-        new = prior["previous"]
-        record = intact(root, new)
-        check(prior["version"] == VERSION and record["version"] == PREDECESSOR and new != key,
-              "rollback blocked: only the direct compatible Link predecessor can be activated")
-        check(record["hosts"] == prior["hosts"] and record["python"] == prior["python"]
-              and os.access(record["python"], os.X_OK), "incompatible hosts or Python")
-        check_idle_ledger(root)
-        result["kept"].append("var/")
-        files = None
+        intact(root, prior["previous"])
+        raise Problem("rollback blocked: no Link downgrade, including 0.2.8.0")
     else:
         version, data = package
         check(version == VERSION or (state is None and not present(root / "var")),
               "pre-Link archives require an empty isolated profile")
         if op == "upgrade":
             check(state == "current", "upgrade needs an active profile")
-            check(version == VERSION, "use rollback to restore a prior version")
+            check(version == VERSION, "use the current verified package")
             check(not args.host, "upgrade keeps selected hosts")
             if prior["version"] in KNOWN_MANIFESTS:
                 check(prior["python"] == os.path.abspath(sys.executable),
                       "use the original Python for Link upgrade")
                 check_idle_ledger(root)
         elif prior:
-            check(prior["version"] == version, "use upgrade or rollback to change versions")
+            check(prior["version"] == version, "use upgrade with the new package")
         selected = set(args.host or []) | set(prior["hosts"] if prior else ())
         check(selected, "choose at least one --host")
         check(not local.WINDOWS or "dsh" not in selected or "ag" in selected,
@@ -679,8 +771,20 @@ def transition(args, root, state, key, package, apply):
             if any(dest.iterdir()):
                 changed, _ = differences(dest, load_slot(root, new))
                 check(not changed, "changed files in target slot")
+    if version == VERSION:
+        result["default_mode"] = preferences(args,root,prior,present(tmp))
+        if prior and prior["version"] == FIRST_MODES:
+            changes.append("keep config.json and relations.json, including session modes and stops")
+        elif prior and prior["version"] != VERSION:
+            changes.append("preserve full capability as Advanced; migrate verified Links and aliases")
+        elif not prior:
+            changes.append("use " + result["default_mode"] + " for new requests")
+        result["mode_source"] = "var/config.json"
     result.update(target=new, version=record["version"], hosts=record["hosts"],
                   steps=links_for(record["hosts"]))
+    if result.get("default_mode")=="lite" and not {"codex","ag"} <= set(record["hosts"]):
+        result["steps"].insert(0, "Lite exchanges require both Codex and AG. "
+                               "Select both hosts or use Standard or Advanced for new requests.")
     if state == "disabled":
         check(new == key, "enable this profile first, then add another host")
     if new == key and state == "current":
@@ -705,6 +809,9 @@ def transition(args, root, state, key, package, apply):
                     write_new(tmp, ("versions/" + new).encode("ascii"), 0o600)
                 else:
                     tmp.symlink_to("versions/" + new)
+            if version == VERSION:
+                actual = preferences(args,root,prior,True,apply=True)
+                check(actual == result["default_mode"], "mode changed; inspect the interrupted switch")
             os.replace(tmp, active)
         result["profile"] = "current"
     return result
@@ -718,6 +825,7 @@ def operate(args):
     op = args.operation
     check(not args.apply or op not in ("doctor", "verify"), "read-only command")
     check(not args.archive or op in ("verify","install","upgrade"), "unexpected --archive")
+    check(not args.mode or op in ("install","upgrade"), "unexpected --mode")
     check(not args.host or op in ("doctor","install"), "unexpected --host")
     current = from_directory(HERE)
     check(current[0] == VERSION, "invalid bootstrap package")
@@ -728,6 +836,9 @@ def operate(args):
         return {"version":package[0], "files":len(package[1]), "manifest":"ok"}
     root = target(args.root)
     state, key = pointer(root)
+    if (op=="install" and not key and package[0]==VERSION and
+            not present(root/"var"/modes.CONFIG) and args.mode is None):
+        args.mode = choose_default(args)
     if op == "doctor":
         result = doctor(root, state, key, args.host)
     else:
@@ -778,6 +889,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["verify", "doctor", "install", "upgrade", "rollback",
                                               "disable", "uninstall"])
+    parser.add_argument("--mode",choices=modes.CHOICES,help="explicit default for a new installation")
     parser.add_argument("--host", action="append", choices=HOSTS)
     parser.add_argument("--root", default=str(Path.home()/".local/opt/hrelay"))
     parser.add_argument("--archive", type=Path)
@@ -787,7 +899,10 @@ def main():
     os.umask(0o077)
     try:
         result = {"ok": True, "operation":args.operation, **operate(args)}
-    except (ValueError, Problem, OSError, KeyError, TypeError, tarfile.TarError, EOFError, sqlite3.Error) as exc:
+    except ChoiceRequired as exc:
+        result = dict(ok=False,operation=args.operation,code="MODE_REQUIRED",tables=exc.tables,
+                      question=str(exc),choices=list(modes.CHOICES),error="choose --mode before installation")
+    except (ValueError, Problem, RelayError, OSError, KeyError, TypeError, tarfile.TarError, EOFError, sqlite3.Error) as exc:
         result = {"ok":False, "operation":args.operation, "error":str(exc)}
     if args.json:
         print(json.dumps(result, ensure_ascii=False))

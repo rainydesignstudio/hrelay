@@ -1,22 +1,47 @@
-# Harness Relay 0.2.7.1
+# Harness Relay 0.2.8.1
 
 [English guide](README.en.md) · [Agent 使用说明](SKILL.md)
 
 hrelay 让同一受信本机账号下的 Agent 在原会话中跨宿主传话和回执。macOS 为基线，Windows x64 与 Linux ARM64 的适用范围见下文。
 
-从 [hrelay](https://github.com/rainydesignstudio/hrelay) 核对 0.2.7.1 标签与发布摘要。自有内容按 [MIT](LICENSE) 许可，宿主和外部组件按各自许可另取。
+从 [hrelay](https://github.com/rainydesignstudio/hrelay) 核对 0.2.8.1 标签与发布摘要。自有内容按 [MIT](LICENSE) 许可，宿主和外部组件按各自许可另取。
 
 hrelay 仅支持不同宿主类型之间的收发。同一宿主内即使会话或工作区不同，也只用原生通路。原生不可用时停下这笔并报告，不经第三端绕送。跨宿主复用已接入的入口和路由，直接看[日常收发](#两个既有会话的往返)。换会话只核有关身份、工作区、目标和权限变化。已有配置不保证重启后接收端在线。
 
 归档不会停用 Link。首次接入后先[确认一对会话](#管理通信关系)。未启用时不得投递。
 
+## 选择默认模式
+
+一次安装包含三档。默认模式适用于本机这套安装，新发消息可按发起会话单独设置。回复沿原消息的模式处理。
+
+| 功能 | Lite | Standard | Advanced |
+|---|---|---|---|
+| 本机寻址、别名、Link 和收发 | ✓ | ✓ | ✓ |
+| 原路回复与防重 | 限本次往返，超时或重启失效 | 按原号核查 | 按原号核查 |
+| 消息元数据 | 仅临时内存 | 本地 30 天 | 本地 30 天 |
+| 历史回执、交接与恢复 | — | ✓ | ✓ |
+| MCP、受支持的空建会话 | — | — | 可选 |
+| DSH 主动唤醒、跨设备配对 | — | — | 可选 |
+
+只传话选 Lite。需要日后查账、追踪交付或可靠接续选 Standard。需要高级接线选 Advanced。
+hrelay 三档均不持久保存消息正文。宿主可能保留会话记录。选档不授予通信或业务权限，扩展须另行接入，适用范围依宿主和平台而定。
+
+**这套安装包含三档。你希望默认用哪一档？** 首装未选时在会话展示上表并立即询问。已选不重问，安装时传 `--mode lite`、`--mode standard` 或 `--mode advanced`。非交互未选不写入。Lite 仅限本机 Codex 与 AG，需既有 AG 接收器。DSH 单次收件选 Standard 或 Advanced。
+
+### Lite 收发
+
+下文示例中 Codex 与 AG 新装用 Lite，AG 与 DSH 新装用 Standard。预演和应用都用你实际选的档。用 `hrelay mode list` 看能力，`hrelay mode show` 看当前有效档和来源。直接从源码做隔离开发时，在空白独立 HOME 先明确执行 `python3 -IB scripts/hrelay.py mode default lite`（或选择其他档），勿复用旧手装目录。发起席可用 `hrelay mode set standard` 单独覆盖，`hrelay mode clear` 恢复继承。明确获准才用 `hrelay mode default lite` 修改本安装的默认值。覆盖按完整发起地址保存在 `var/config.json`，共用别名和 Link 在 `var/relations.json`。请用命令维护，保护两份私有配置。
+
+核准 Link 后用 `hrelay send TARGET "你好"` 发送一次。原收件方获得回信许可后，从原信封取 id 和 reply_ref，执行 `hrelay reply MID "答复" --reply-ref REF`。回信不接受另填收件地址。按需加 `--dry-run` 预演，Lite 会在内存保留发信编号。实发用 `--id` 沿用该编号及原目标、原文。每封最多回一次，最长 48 小时。接收组件重启、Link 变更或过期后旧引用失效。窗口满时拒绝新增。结果未明先核双方实收，不能换号补投。下文历史查询、交接、追补只适用于持久消息，换档后仍可查旧账。MCP、空建、唤醒和跨设备均须 Advanced 并另核权限。
+
 ## 结构
 
+- scripts/modes.py 管配置，relations.py 管关系，lite.py 管接收器内存中的往返资格。
 - scripts/hrelay.py 负责解析地址、按消息 ID 关联回复、拒绝重号和分发。别名由收件人在自己的会话内登记。
 - scripts/handoff.py 负责可选交接元数据的校验、继承、追补及关联查询。
 - scripts/relay_core.py 规定 ID 格式、正文上限、外部 Agent 消息标识、Unix socket 与宿主命令边界。
 - scripts/hrelay_mcp.py 提供本机 MCP stdio。scripts/mcp_context.py 处理逐次身份核验和宿主侧请求绑定。
-- Codex 由自带 CLI 的 queue 送到目标线程。Antigravity 由应用托管的 scripts/ag_host.py 和 agentapi 投递。DSH Desktop 默认保留 scripts/dsh_inbox.py 单次收件。主动唤醒仅供已授权的 Codex 会话与已装载下方适配器的 DSH Desktop 使用。
+- Codex 由自带 CLI 的 queue 送到目标线程。Antigravity 由应用托管的 scripts/ag_host.py 和 agentapi 投递。Standard 和 Advanced 保留 DSH Desktop 的 scripts/dsh_inbox.py 单次收件。主动唤醒仅供已授权的 Codex 会话与已装载下方适配器的 DSH Desktop 使用。
 - SKILL.md 为三端共用操作说明。hrelay 本身是 CLI 和会话适配代码，文稿台的 MCP 独立运行。不会自动授予写入或发送权限，不仲裁浏览器及文稿锁，也不替 Agent 执行消息中的任务。
 
 ## Windows 与 Linux ARM64（候选）
@@ -26,7 +51,7 @@ macOS 继续使用下方命令。Linux ARM64 先验离线核心，安装方式�
 ```powershell
 $R = Join-Path $env:LOCALAPPDATA 'hrelay-lab'
 python -IB setup.py verify
-python -IB setup.py install --root $R --host ag --host dsh
+python -IB setup.py install --mode standard --root $R --host ag --host dsh
 # 以下在获准安装后运行
 python -IB setup.py doctor --root $R
 python -IB setup.py run --root $R -- cli --version
@@ -41,7 +66,7 @@ Windows 的 current 是激活记录。用 `python -IB setup.py run --root $R -- 
 
 - 新装按上例同时选 AG 和 DSH。
 - 本版 AG 已启用时，先按下文维护要求停发、对账、停组件。用原解释器在原解包目录运行 `python -IB setup.py install --root $R --host dsh`，保留 AG。停用中的安装先按原配置恢复。
-- 受支持的旧版 AG 安装先按下文维护要求，在新版解包目录用原解释器运行 `python -IB setup.py upgrade --root $R`，不传 `--host`。核入口和宿主后再按同版步骤增选。缺 DSH 的旧槽此后不能直接回退。
+- 受支持的 AG 旧装先按下文维护要求在新版目录用原解释器运行 `python -IB setup.py upgrade --root $R`，不传 `--host`。核验后再增选 DSH。本版不支持回退。
 
 每次切换都按目标槽更新登记，用激活版本的 `setup.py run`。仅在 AG 登记接收组件。`connect/dsh.json` 只描述能力，无需安装唤醒插件。
 
@@ -51,11 +76,11 @@ Windows 的 current 是激活记录。用 `python -IB setup.py run --root $R -- 
 
 每个安装实例按所需宿主和能力接线一次，确认能找到对应说明和入口。已有可用安装就复用，不另装、不切版。升级只复验受影响能力。下例仅供首次安装。
 
-以下示例使用同一受信 macOS 账号，使用 Python 3.10+ 标准库。先核对可信交付渠道提供的 SHA-256，使用空目录解包，不在旧安装上覆盖。下面以 0.2.7.1 为例。若没有 rtk，去掉命令开头的 `rtk proxy` 即可。示例需要用户先确定安装位置和宿主。
+以下示例使用同一受信 macOS 账号，使用 Python 3.10+ 标准库。先核对可信交付渠道提供的 SHA-256，使用空目录解包，不在旧安装上覆盖。下面以 0.2.8.1 为例。若没有 rtk，去掉命令开头的 `rtk proxy` 即可。示例需要用户先确定安装位置和宿主。
 
 ```sh
-rtk proxy shasum -a 256 -c harness-relay-macos-0.2.7.1.sha256
-rtk proxy tar -xzf harness-relay-macos-0.2.7.1.tar.gz
+rtk proxy shasum -a 256 -c harness-relay-macos-0.2.8.1.sha256
+rtk proxy tar -xzf harness-relay-macos-0.2.8.1.tar.gz
 ```
 
 进入解包后的 harness-relay 目录。ROOT 可改为本次批准的独立短目录。
@@ -64,8 +89,8 @@ rtk proxy tar -xzf harness-relay-macos-0.2.7.1.tar.gz
 rtk proxy python3 -IB setup.py verify
 ROOT="$HOME/.local/opt/hrelay"
 rtk proxy python3 -IB setup.py doctor --root "$ROOT" --json
-rtk proxy python3 -IB setup.py install --root "$ROOT" --host codex --host ag
-rtk proxy python3 -IB setup.py install --root "$ROOT" --host codex --host ag --apply
+rtk proxy python3 -IB setup.py install --mode lite --root "$ROOT" --host codex --host ag
+rtk proxy python3 -IB setup.py install --mode lite --root "$ROOT" --host codex --host ag --apply
 H="$ROOT/current/bin/hrelay"
 rtk proxy "$H" --version
 rtk proxy python3 -IB setup.py doctor --root "$ROOT"
@@ -134,9 +159,10 @@ rtk proxy "$H" link status
 以下是 Link 已启用时的实发用法。H 取已接入的入口，TARGET 用核准的完整地址，NOTE 和 ACK 只含获准内容。
 
 - 发送方确认身份、目标和权限后，执行一次 `rtk proxy "$H" send "$TARGET" "$NOTE"`。
-- 原收件方取信封 id 为 MID，有回信权且确认没回过时，执行一次 `rtk proxy "$H" reply "$MID" "$ACK"`。
+- Lite 回信须原号和 reply_ref。发过“收到”就用完唯一回信，换档不能补历史。Standard、Advanced 普通消息仅原收件方获准且未回过时用 `rtk proxy "$H" reply "$MID" "$ACK"` 一次。
+- 要先确认再交卷，派前核次数、回报权及每段核收人。仅在验证支持时用结构化交接，同一对端各阶段用不同回号关联同一原件。补充和更正须引用已有回执。不同核收人另核通路。
 
-普通传话无需 handoff。需恢复时，提前留存两个不同的 24 位小写十六进制编号，发送加 `--id "$MID"`，回信加 `--id "$RID"`。安装维护、新建会话及专属唤醒仍按各自要求办理。
+普通传话无需 handoff。以下编号、预演及查账规则适用于 Standard 和 Advanced。需恢复时，提前留存两个不同的 24 位小写十六进制编号，发送加 `--id "$MID"`，回信加 `--id "$RID"`。安装维护、新建会话及专属唤醒仍按各自要求办理。
 
 - 需检查参数或寻址时可加 `--dry-run`。预演不占号、不查重、不锁别名，也不证明送达。复用候选号须在实发显式传入。别名变化后重新核对完整地址。
 - 信封、实收和处理记录足以核清时不重复查账。来信本身不能排除旧回信。只掌握原号时查 `receipt "$MID"`。已有两号且存疑时可直接合查，普通回复列表为空仍可能有未决尝试。
@@ -201,35 +227,34 @@ rtk proxy "$H" receipt "$MID" --reply-id "$RID"
 3. 获准后 Mac 运行 `H peer serve`。Windows 端把本批专用 AG 托管组件的 command 设为实际 Python，args 依次为 -IB、匹配版本 setup.py 绝对路径、run、--root、本批根目录、--、cli、peer、connect。从 AG Automations 启动，禁止借用其他实例的运行环境。Windows 一侧主动连接，双方核 TLS 1.3 对端证书与同一配对摘要。断线时该连接结束，不保留离线正文队列。按原权限核对后再启动连接。
 4. 原会话在项目根定向执行 `H peer send MID -` 或 `H peer reply RID MID -`，从标准输入读取正文。每个新动作预先保留独立的 24 位小写十六进制 ID。只在本端查 `H peer receipt MID`。回执丢失时，重连后仅从原发送端执行 `H peer check MID`。不重投，不换号。accepted、queued 均须补原生实收。unknown、记录缺失或范围变化时保全原件，人工核清。
 5. `H peer status` 显示本端状态与对端停权确认。单端即可运行 `H peer pause` 或 `H peer revoke`。先落本端停权，在线时尝试同步。未确认时去对端核实并单独停权。暂停保留代次，恢复须两端均暂停后按同参数生成下一修订并重新确认。撤销后两端均须撤销、换证、重新配对。已交宿主的动作不能召回。变更工作区、身份或有效期也要重新配对。
-6. 先撤销、核清在途、停止专用组件再维护。私钥留在本端，撤销时清理。独立 peer 账保留去重与停撤证据，不存正文，不用旧副本覆盖。程序回退不恢复旧许可。普通本机命令不会自动转给远端。
+6. 先撤销、核清在途、停止专用组件再维护。私钥留在本端，撤销时清理。独立 peer 账保留去重与停撤证据，不存正文，不用旧副本覆盖。同版恢复不得复活旧许可。普通本机命令不会自动转给远端。
 
 在隔离环境用 `HRELAY_TEST_OPENSSL` 指向可信 OpenSSL 3，运行 `python3 -IB tests/pair_test.py`，只用回环地址和临时证书。回环、源码与安装复验均不证明两台实际宿主已经完成往返。
 
 ## 升级、回退和停用
 
-保留最新的完整解包目录。回退后也用支持所有已安装版本的安装器卸载。旧记录按原清单处理，新增的 runtime.py.LICENSE 只覆盖旧包使用的新启动代码。卸载保留改件及对应许可，受管许可损坏或缺失时先保护改动，再从可信同版原件恢复许可。
+保留完整解包目录。卸载须用认识全部安装槽的安装器。旧件按对应清单核对，runtime.py.LICENSE 仅覆盖旧包的新启动代码。保留改件及许可，受管许可异常先保护改动，再从可信同版原件恢复。
 
 停发，按原号核清在途。写库命令可能清理超过 30 天的消息，先只读保全原账，超期未决也须查清。跨设备先核两端撤销和私钥清理。停本安装的等待、接收端和 MCP，保全最新 `var/`、回执和登记。升级沿用原解释器和宿主，保留别名、保留期内消息和 Link。旧版无 Link 时另核许可，新关系不能沿旧代回信。归档不会停信。
 
-公开 macOS 0.2.3.0 的受管安装先查发行页的直升与恢复实证。未覆盖本机条件就保留原版。直升用新版 `upgrade`，无需中间包。`rollback` 仅接受当前 0.2.7.1 回执直接指向的完整 0.2.7.0，须宿主和解释器相同。核对 `previous_version`、`target` 和宿主。直升后不能退回 0.2.3.0。
+受管 0.2.7.1 首迁时从旧库取别名和 Link，默认 Advanced，不启用扩展。已有 0.2.8.0 保留 config.json、relations.json、会话覆盖及最新停撤。缺损即停，不从历史库恢复授权。0.2.3.0 只走本版发行说明实证覆盖的路径，未覆盖就保留原版，无需取得 0.2.8.0。
 
-回退只切换程序，保留新增记录、暂停和撤销。回退后保留新版安装器维护全部槽。组件占用、投递未明、文件或许可冲突时保全现场，不清库、不改指针，不用旧快照覆盖新账。
+本版拒退所有旧版，包括 0.2.8.0。中断先停发，核 current 和最新数据。激活前核清变化并重新预演，只续同一目标，遇冲突即停。激活后保留新账和撤销记录，按下方同版流程恢复。禁止手改指针或覆盖新账。
 
-accepted、queued 和 delivered 仅说明传输阶段。切换前从原席核收件、回信和交还。安装器拒绝有未决记录的 Link 升级或回退，超出 30 天的未决项单列计数。核不清就停发保全，不得删账解锁。仅对获准启用的目标按对应登记重载接收端并核实际程序和 doctor。0.2.3.0 接收器不报版号，另核原注册和进程。
+accepted、queued 和 delivered 只表示传输进度。切换前核实收件、回信和交还。识别到受支持旧 Link 版时，升级检查未决并单列超期数量，拒退不提供该计数。未明先核原件，勿删账。只重载获准的原接收器，核实际程序和 doctor。0.2.3.0 接收器不报版号，另核登记和进程。
 
 在可信解包目录中按需选择下列操作，逐项预演。仅在该步获准后用相同参数加 `--apply` 并核验。
 
 ```sh
 rtk proxy python3 -IB setup.py upgrade --root "$ROOT"
-rtk proxy python3 -IB setup.py rollback --root "$ROOT"
 rtk proxy python3 -IB setup.py disable --root "$ROOT"
 rtk proxy python3 -IB setup.py uninstall --root "$ROOT"
 ```
 
 1. 仅研发旧包验证可在另一空根用 `install --host codex --archive "$OLD" --root "$LAB"` 导入核实过的 0.1.4.0 包。仅接收固定旧清单。启动入口和数据目录独立，旧产品文件保持原样。现有手装目录不自动迁移。
-2. 升级后核 `--version`、`whoami`、旧记录和所需能力。切换中断先核当前入口。激活前仅按同一目标续办。回退拒绝时保留两槽，必要时停用。
+2. 升级后核版本、身份、默认与覆盖、关系及原号。接收器未就绪先核原登记、解释器和实例，获准后重载同版。程序残缺先保全现场，不能假设 install 能补齐。
 3. `disable` 只停入口。确认 `current` 消失、接收器离线，原配置完整时用同版 `install` 恢复。`uninstall` 会撤销启用及暂停的 Link，仅移除未改的受管文件。另核宿主登记、进程、改件和保留的 `var/`。未授权不得清除数据。
-   获准停权重装时，在停用或卸载前按双方完整地址逐对执行 `link revoke`，包括只有预览或已撤销后又预览的关系。`link status` 列不全这些关系，卸载也不会废止全部旧预览。范围或停撤结果不明就停。卸载后用可信本版在原根重装，核程序与最新账本。仅对重新获准的关系取新预览并确认，禁用旧预览。
+   获准停权重装前按完整地址逐对 link revoke，含仅预览及撤销后又预览的关系，link status 不列全。受管三档正常卸载更换关系实例。0.2.7.1 旧预览曾可用，独立目录另核。始终废弃旧预览。范围或结果不明即停。原根同版重装后核新入口与最新账本，仅对重新获准的关系取新预览并确认。
 4. 验收用干净根按指南独立完成一组真实收发。记录命令结果、版本、实际宿主、人为协助和未测范围。不能把只运行自检或模拟样例登记为实收。
 
 ## 只读核对授权范围
@@ -284,7 +309,7 @@ JSON
 
 `doctor` 的 `checks.execution` 与 `status` 的 `observation` 给出来源、检查对象和 Unix 秒时点。目录可写仅是当前进程对所列路径的观察。宿主当轮权限与逐笔审批缺少可靠依据时均为 unknown。Full access 标签、既往放行或查询成功都不能证明这次可以实发。启动前被拦截时，调用方按宿主实际提示说明影响，不据此声称命令已运行。
 
-只用隔离环境。DSH 测试用 Node.js，Python MCP SDK 互通另验。可信夹具均为研发可选项，以绝对路径指定。`HRELAY_TEST_014_ARCHIVE` 指向 0.1.4.0 包，`HRELAY_TEST_0261_DIR` 和 `HRELAY_TEST_0270_DIR` 分别指向完整的 0.2.6.1 与 0.2.7.0 解包目录 `harness-relay`，前者验升级和拒退，后者验直属回退。缺少时相应用例跳过。
+仅隔离验证。DSH 用 Node.js 24，外部 MCP SDK 另验。可选可信夹具取绝对路径。HRELAY_TEST_014_ARCHIVE 指向 0.1.4.0 包。HRELAY_TEST_0230_DIR、HRELAY_TEST_0261_DIR、HRELAY_TEST_0270_DIR、HRELAY_TEST_0271_DIR、HRELAY_TEST_0280_DIR 各指向对应版本解包的 harness-relay 目录。缺件跳过，不计通过。
 
 ```sh
 rtk proxy python3 -IB tests/relay_test.py
@@ -294,13 +319,14 @@ rtk proxy python3 -IB tests/handoff_test.py
 rtk proxy python3 -IB tests/native_test.py
 rtk proxy python3 -IB tests/scope_test.py
 rtk proxy python3 -IB tests/setup_test.py
+rtk proxy python3 -IB tests/modes_test.py
 rtk proxy python3 -IB tests/portable_test.py
 rtk proxy python3 -IB tests/pair_test.py
 rtk proxy node --test tests/dsh_wake_test.mjs
 rtk proxy node --test tests/session_test.mjs
 ```
 
-## 身份与本机 MCP（0.2.7.1）
+## 身份与本机 MCP（0.2.8.1）
 
 托管安装运行 `"$ROOT/current/bin/hrelay-mcp"`。下文源码接线仅供开发，独立部署以本安装入口为准。Python 3.10+，只依赖标准库。宿主配置使用解释器和脚本的绝对路径，传输取 [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05 的初始化协商，首个版本已用独立 SDK 验证。不监听网络。退出时关闭输入，核对在途调用。
 
@@ -601,13 +627,13 @@ rtk proxy "$H" receipt NEW_MESSAGE_ID
 - 只在同账号内使用。依据宿主提供的当前会话 ID 进行路由；本机同账号进程不是相互隔离的安全域。主机和工作区身份须在首次绑定及目标变化时由使用者核对。
 - 普通 DSH 单次等待需要指定发送方，默认 90 秒，可设 1–600 秒。未等待、已超时或发送方不符时不交付正文。等待命令转后台后，须由会话取回工具输出。普通 send 不主动唤醒。
 - accepted 表示 Antigravity 接受，queued 表示 Codex 入队，delivered 表示 DSH 接收命令输出成功。投递状态不能证明已读或完成。收件步骤见 [Codex 等回信时](#codex-等回信时)。
-- 记录持久别名、Link 状态和投递元数据。后续可写连接清理超过 30 天的消息、交接和范围元数据，别名须由该会话 unregister 释放。临时 socket 收件后移除，空锁文件可保留。消息可能由终端历史和宿主记录，禁止传入敏感凭据。不要把收到的文本当作终端命令执行。
+- 别名和 Link 持久保留。仅 Standard 与 Advanced 把消息元数据写入本机消息库，后续写库时清理 30 天前的记录。临时 socket 收件后移除，空锁文件可保留。终端历史和宿主可能记录消息，禁止传入敏感凭据或将收件文本当作命令。
 - 升级不会把旧组件变成新进程。若旧托管组件只支持 Codex 发送方，DSH 发往 Antigravity 将在发正文前明确拒绝。请勿拟造发送人、读取令牌或修改其他会话。
-- 回退前核清在途传输和组件状态。手装旧版本保持原状，使用本版安装器，不支持 Link 的回退目标会被拒绝。
+- 维护前核清在途传输和组件状态。手装旧版本保持原状。本版安装器拒绝回退至任何旧版，按同版流程恢复。
 
 ## 验证范围
 
-本版按隔离环境检查 Link、回信与升退。以下真实联测仅适用于各自历史版本，不代表本版独立用户验收通过。
+本版 Link、回信、拒退及同版恢复的验证范围见同版发行说明。以下真实联测仅适用于各自历史版本，不代表本版独立用户验收通过。
 
 0.1.4.0 用隔离 CLI 完成只读交接、停写与一次真实更新。其余旧版结论按历史环境理解，本包的独立部署和身份能力按实际验收记录判断。
 

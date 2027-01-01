@@ -2,6 +2,7 @@
 import json
 from contextlib import closing
 import links
+import modes
 import os
 from pathlib import Path
 import queue
@@ -148,6 +149,7 @@ class Bridge:
                             require(self.pending.get(rid) is rec and self.proc.poll() is None,
                                     'request ended')
                             target=self.ready.pop(rid)
+                        modes.advanced(self.store,bound.ctx.sender)
                         if bound.create or q.get('name') in ('find','resolve'):
                             require(q.get('target') is None, 'bad action')
                         else:

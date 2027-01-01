@@ -30,6 +30,10 @@ def permit(home,*pairs):
     import links
     path=home/'.local/share/harness-relay'
     path.mkdir(parents=True,exist_ok=True,mode=0o700)
+    import modes, relations
+    if not (path/modes.CONFIG).exists():
+        modes.replace(path/modes.CONFIG,dict(schema=1,default="advanced",sessions={}))
+        relations.save(path,relations.empty())
     f=path/'routes.sqlite3'
     f.touch(mode=0o600,exist_ok=True)
     with closing(sqlite3.connect(f)) as db:
@@ -136,7 +140,7 @@ class Client:
     def init(self):
         obj = self.rpc('initialize', protocolVersion='2025-11-25', capabilities={},
                        clientInfo={'name':A,'version':'0'})
-        assert obj['result']['serverInfo']['version'] == '0.2.7.1'
+        assert obj['result']['serverInfo']['version'] == '0.2.8.1'
         self.proc.stdin.write(encode(dict(jsonrpc='2.0', method='notifications/initialized')))
 
     def issue(self, sender, name, args, meta=None):
@@ -250,6 +254,7 @@ class Isolation(unittest.TestCase):
         self.assertFalse(self.connect().call(None,'status')['verified'])
 
     def test_link_not_granted_by_context_or_alias(self):
+        permit(self.home)
         cl=self.connect(paired=False)
         self.assertEqual(cl.call(A,'send',target=C,text='x',fail=True)['code'],'LINK_REQUIRED')
         permit(self.home,(A,C))
@@ -301,11 +306,11 @@ class Isolation(unittest.TestCase):
             f.write(encode(dict(id=B.split(':')[1],thread_name='Editor')))
         denied=cl.call(C,'resolve',target='codex:Editor',fail=True)
         self.assertNotIn(A,json.dumps(denied))
-        with closing(sqlite3.connect(cl.db)) as db, db:
-            db.execute('INSERT INTO aliases VALUES (?,?,?)', ('codex','peer',A.split(':')[1]))
+        import relations
+        relations.register(cl.db.parent,A.split(':'),'peer')
         parent=cl.call(C,'send',target='codex:@peer',text='private')['id']
-        with closing(sqlite3.connect(cl.db)) as db, db:
-            db.execute("UPDATE aliases SET uid=? WHERE key='peer'",(B.split(':')[1],))
+        relations.register(cl.db.parent,A.split(':'),'peer',True)
+        relations.register(cl.db.parent,B.split(':'),'peer')
         self.assertEqual(cl.call(C,'resolve',target='codex:@peer')['address'],B)
         for other in (B,X):
             cl.call(other,'receipt',id=parent,fail=True)
@@ -359,6 +364,20 @@ class Isolation(unittest.TestCase):
         self.assertNotIn('unconfirmed_replies',cl.call(A,'receipt',id=mid,fail=True))
         self.assertEqual(before,cl.db.read_bytes())
 
+    def test_per_call_mode_gate(self):
+        import modes
+        cl = self.connect()
+        root = cl.db.parent
+        config = modes.load(root)
+        for restricted in ('lite','standard'):
+            config['sessions'][A]=restricted
+            modes.replace(root/modes.CONFIG,config)
+            before=cl.db.read_bytes()
+            cl.call(A,'send',target=C,text='stop',fail=True)
+            cl.call(A,'resolve',target=C,fail=True)
+            self.assertEqual(before,cl.db.read_bytes())
+            self.assertEqual(cl.call(B,'send',target=C,text='authorized')['mode'],'advanced')
+
     def test_cli_parity(self):
         cl = self.connect()
         def cli(*args):
@@ -387,6 +406,8 @@ class Isolation(unittest.TestCase):
         cl.call(A,'receipt',id=parent,fail=True)
         self.assertEqual(before,cl.db.read_bytes())
         cli('register','maintenance-test')
+        self.assertEqual(before,cl.db.read_bytes())
+        cli('send',C,'retention','--dry-run')  # durable access now performs maintenance
         with closing(sqlite3.connect(cl.db)) as db, db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM message_scopes').fetchone()[0],0)
 

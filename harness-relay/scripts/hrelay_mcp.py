@@ -93,7 +93,11 @@ def lookup(db, ctx, host, query):
     if not any(x.startswith(host + ':') for x in ctx.peers):
         return []
     if host in ('dsh','ag'):
-        rows = db.execute('SELECT uid,key FROM aliases WHERE host=?', (host,))
+        import relations
+        root = relations.directory(db)
+        rows = ([(uid,alias.split(':@')[1]) for alias,uid in relations.load(root)['aliases'].items()
+                 if alias.startswith(host+':@')] if root else
+                db.execute('SELECT uid,key FROM aliases WHERE host=?', (host,)))
         return [dict(address=host+':'+uid, alias=host+':@'+alias) for uid, alias in rows
                 if host+':'+uid in ctx.peers and (query.casefold() in alias.casefold() or query == uid)]
     return [dict(address=host+':'+uid, title=title) for uid, title in hrelay.rows(host, query).items()
@@ -153,7 +157,11 @@ def call(authority, rid, name, args, meta):
     if not ctx:
         return result({'error': 'unverified caller'}, True)
 
+    def gate():
+        hrelay.modes.advanced(hrelay.STATE,ctx.sender)
+
     def authorize(target):
+        gate()
         again = authority.check(req, 'deliver', target)
         require(again == ctx, 'binding changed')
         return again.scope(target)
@@ -164,9 +172,11 @@ def call(authority, rid, name, args, meta):
 
     mid = None
     try:
+        gate()
         native = getattr(authority, 'native', False)
         def forward(target, mid, parent, metadata=None):
             extra={'handoff':metadata} if metadata is not None else {}
+            gate()
             return authority.invoke(req, target=target, mid=mid, parent=parent, **extra)
 
         if name == 'receipt':

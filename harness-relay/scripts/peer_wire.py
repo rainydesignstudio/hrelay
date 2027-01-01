@@ -71,7 +71,8 @@ def submit(pair, req):
 
 
 class Session:
-    def __init__(self,pair,deliver):
+    def __init__(self,pair,deliver,*,guard=None):
+        self.guard=guard
         self.pair=pair
         self.info=pair.active()
         self.plan=self.info["plan"]
@@ -173,6 +174,7 @@ class Session:
                 packet.update(parent=req.get("parent"),text=req["text"])
                 if packet["parent"]:
                     packet["proof"]=self.pair.receipt(packet["parent"],incoming_for=self.key)
+                if self.guard:self.guard()
                 self.pair.reserve(self.key,req["id"],packet["parent"],True)
         except Exception:
             answer.put_nowait({"error":"refused"})
@@ -192,6 +194,7 @@ class Session:
         dst=self.plan[self.role]["address"].split(":")
         mid=msg["id"]
         packet=core.envelope(src,dst,mid,msg["text"],msg["parent"])
+        if self.guard:self.guard()
         self.pair.reserve(self.key,mid,msg["parent"],False,msg.get("proof"))
         state="unknown"
         try:
@@ -312,7 +315,11 @@ def start(pair,op):
     require((role=="codex" and op=="serve") or (role=="ag" and op=="connect"),"wrong peer role")
     require((role=="codex" and sys.platform=="darwin") or (role=="ag" and local.WINDOWS),
             "unsupported peer platform")
-    session=Session(pair,host_delivery(role))
+    import modes
+    def guard():
+        modes.advanced(core.STATE,info["offer"]["address"])
+    guard()
+    session=Session(pair,host_delivery(role),guard=guard)
     context=pair.context(info)
     mac,win=info["plan"]["codex"],info["plan"]["ag"]
     dest=mac["ip"],info["plan"]["port"]

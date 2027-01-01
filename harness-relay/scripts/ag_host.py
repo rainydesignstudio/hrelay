@@ -8,20 +8,49 @@ from relay_core import STATE, SOCK, require, private, envelope, receive, wire, r
 from relay_core import VERSION
 import handoff
 import links
+import lite
 
 import local_platform as local
 
 AG = local.locate_ag(managed=True)
 INSTANCE = uuid.uuid4().hex
+WINDOW = lite.Window(INSTANCE)
+
+
+def lite_ready():
+    # An unavailable or ambiguous Codex executable must not break other AG routes.
+    try:
+        return bool(AG and (not local.SELECTED_HOSTS or
+                    {'ag','codex'} <= local.SELECTED_HOSTS) and local.locate_codex())
+    except OSError:
+        return False
+
+
+def deliver_lite(target, packet):
+    host, uid = target.split(":")
+    if host == "ag":
+        run_cli(local.ag_argv(AG, "send-message", uid, packet))
+    else:
+        exe = local.locate_codex()
+        require(host == "codex" and exe, "Codex unavailable")
+        run_cli([exe,"queue","--thread",uid,"--message",packet],env=local.child_environment())
 
 
 def handle(req):
     senders = ['codex','dsh'] if local.dsh_available() else ['codex']
     if req.get('op')=='status':
         return dict(online=True,version=VERSION,agentapi=bool(AG),senders=senders,
-                    handoff=1,link=links.PROTOCOL,instance=INSTANCE)
-    require(req.get('version')==VERSION and req.get('op')=='link-send' and type(req.get('link')) is int and req['link']==links.PROTOCOL
+                    handoff=1,link=links.PROTOCOL,instance=INSTANCE,
+                    lite=int(lite_ready()))
+    require(req.get('version')==VERSION and type(req.get('link')) is int and req['link']==links.PROTOCOL
             and req.get('instance')==INSTANCE and AG,'incompatible or reloaded receiver')
+    if req.get("op") in ("lite-prepare","lite-send","lite-reply"):
+        try:
+            if not lite_ready():lite.failure("no compatible receiver")
+            return WINDOW.handle(STATE,req,deliver_lite)
+        except RelayError as exc:
+            return {"error":"Lite request refused or outcome unknown","lite_code":exc.code}
+    require(req.get("op")=="link-send","unknown operation")
     uid=req.get('uid')
     origin=req.get('origin')
     require(origin in senders, 'unsupported sender')

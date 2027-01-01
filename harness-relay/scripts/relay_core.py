@@ -3,7 +3,7 @@ import local_platform as local
 import json, os, re, socket, sqlite3, stat, subprocess
 from pathlib import Path
 
-VERSION = "0.2.7.1"
+VERSION = "0.2.8.1"
 HOME = Path.home()
 STATE = HOME / '.local/share/harness-relay'
 SOCK = STATE / 'ag.sock'
@@ -110,7 +110,13 @@ def rpc(**data):
     except (FileNotFoundError,ConnectionRefusedError,TimeoutError,EOFError) as e:
         raise RelayError('Antigravity sidecar unavailable; check Automations / Harness Relay',
                          code='RECEIVER_UNAVAILABLE') from e
-    if 'error' in result:raise RelayError('Antigravity rejected the request')
+    if 'error' in result:
+        if str(data.get('op','')).startswith('lite-') and result.get('lite_code') in (
+                'LITE_UNAVAILABLE','LITE_UNCERTAIN','LINK_PAUSED','LINK_CHANGED','LINK_REQUIRED',
+                'MODE_INVALID','DUPLICATE_ID'):
+            raise RelayError('Lite exchange unavailable; do not resend',code=result['lite_code'],
+                             mid=data.get('mid'))
+        raise RelayError('Antigravity rejected the request')
     return result
 
 
